@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OnikaAnime — тест входа</title>
+<style>body{font:16px system-ui;background:#151322;color:white;max-width:480px;margin:40px auto;padding:16px}label,input{display:block}input,button{box-sizing:border-box;font:inherit;padding:10px;margin:6px 0 16px;border-radius:8px}input{width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>
+<h1>Тест входа OnikaAnime</h1><p>Используй вымышленный email и новый тестовый пароль. Письма не отправляются.</p>
+<form><label>Email<input id="email" type="email" required></label><label>Пароль<input id="password" type="password" minlength="12" required></label><label>Код (только для регистрации)<input id="invite" type="password"></label><button type="submit">Войти</button> <button type="button" id="register">Регистрация</button></form>
+<button id="me">Кто вошёл?</button> <button id="logout">Выйти</button><pre aria-live="polite" id="result"></pre>
+<script>
+const el = id => document.getElementById(id);
+const form = document.querySelector('form');
+async function call(action){
+  const out=el('result'); out.textContent='Проверка…';
+  try {
+    const opts=action==='me'?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Onika-Test':'1'},body:JSON.stringify(action==='logout'?{}:{email:el('email').value,password:el('password').value,...(action==='register'?{invite:el('invite').value}:{})})};
+    const res=await fetch('/test-auth/'+action,opts);
+    out.textContent=res.status===204?'Вы вышли':res.status===401&&action==='me'?'Нет активной сессии (401)':res.status+' '+await res.text();
+  }catch{out.textContent='Не удалось связаться с сервером';}
+}
+form.onsubmit=e=>{e.preventDefault();call('login');};
+el('register').onclick=()=>{if(form.reportValidity())call('register');};
+el('me').onclick=()=>call('me'); el('logout').onclick=()=>call('logout');
+</script></html>
