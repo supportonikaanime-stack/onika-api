@@ -335,7 +335,8 @@ function oaBadgeImage(value) {
     if (typeof value !== 'string' || value.length > 2048) return null;
     let url;
     try { url = new URL(value); } catch { return null; }
-    if (url.origin !== 'https://relaxdev.ru' || url.username || url.password) return null;
+    if (!['https://relaxdev.ru', 'https://cdn.relaxdev.ru'].includes(url.origin) ||
+    url.username || url.password) return null;
     const img = document.createElement('img');
     img.className = 'oa-badge-image';
     img.alt = '';
