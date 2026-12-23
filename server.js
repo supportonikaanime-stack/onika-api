@@ -479,6 +479,31 @@ app.post(`${sessionPath}/my-list`, sessionDataRoute(readOwnList));
 const personalPath = '/api/personal';
 const interfaceProfileFields = personalProfileFields +
   ',unlocked_achievements,active_banner,active_frame,active_title,active_effect,active_badge';
+const personalRateLimitBuckets = new Map();
+const personalRateLimitRules = Object.freeze({
+  '/player-progress': {limit: 60, windowMs: 60000},
+  '/player-progress-save': {limit: 120, windowMs: 60000},
+  '/player-xp-submit': {limit: 30, windowMs: 60000}
+});
+function personalRateLimitRetryMs(userId, route) {
+  const rule = personalRateLimitRules[route];
+  if (!rule) return 0;
+  const now = Date.now();
+  if (personalRateLimitBuckets.size > 10000) {
+    for (const [key, bucket] of personalRateLimitBuckets) {
+      if (bucket.resetAt <= now) personalRateLimitBuckets.delete(key);
+    }
+  }
+  const key = userId + ':' + route;
+  let bucket = personalRateLimitBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = {count: 0, resetAt: now + rule.windowMs};
+    personalRateLimitBuckets.set(key, bucket);
+  }
+  if (bucket.count >= rule.limit) return Math.max(1000, bucket.resetAt - now);
+  bucket.count++;
+  return 0;
+}
 app.use(personalPath, (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   res.vary('Origin');
@@ -516,6 +541,12 @@ function personalReadRoute(handler) {
       if (!check.ok) return res.status(502).json({error: 'user_data_unavailable'});
       const user = sessionUser(await check.json());
       if (!user) return res.status(502).json({error: 'user_data_unavailable'});
+      const route = req.path.slice(personalPath.length) || '/';
+      const retryMs = personalRateLimitRetryMs(user.id, route);
+      if (retryMs > 0) {
+        res.set('Retry-After', String(Math.ceil(retryMs / 1000)));
+        return res.status(429).json({error: 'rate_limited', retry_after_ms: retryMs});
+      }
       return await handler(req, res, {user, data: {access}});
     } catch (error) {
       // Never log tokens or request bodies. Keep the route and error class for diagnosis.
@@ -1157,7 +1188,7 @@ app.get('/health/xp', (_req, res) => {
   return res.json({ok: true, xp: 'ready'});
 });
 
-app.get('/health/player-progress', (req, res) => {
+app.get('/health/player-progress', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const serviceCredentials = getSupabaseServiceCredentials();
   const publicApiKey = getSupabasePublicApiKey();
@@ -1174,14 +1205,27 @@ app.get('/health/player-progress', (req, res) => {
   try { getSupabaseProjectUrl(); projectValid = true; } catch {}
   const requestOrigin = req.get('Origin');
   const originMatches = requestOrigin ? requestOrigin === configuredOrigin : null;
-  const ready = Boolean(serviceCredentials && projectValid && originValid);
+
+  let dataApiReachable = false;
+  if (serviceCredentials && projectValid) {
+    try {
+      const probe = await supabaseServiceUpstream(
+        '/rest/v1/onika_player_progress?select=user_id&limit=0', undefined, 'GET'
+      );
+      dataApiReachable = probe.ok;
+      if (!probe.ok) await probe.body?.cancel();
+    } catch {}
+  }
+
+  const ready = Boolean(serviceCredentials && projectValid && originValid && dataApiReachable);
   res.status(ready ? 200 : 503).json({
     ok: ready,
-    player_progress: ready ? 'configured' : 'not_configured',
+    player_progress: ready ? 'ready' : 'not_ready',
     checks: {
       supabase_url: projectValid,
       supabase_service_key: serviceCredentials ? serviceCredentials.type : false,
-      supabase_public_key_for_rls_routes: publicApiKey ? publicApiKey.type : false,
+      supabase_data_api: dataApiReachable,
+      supabase_public_key_for_other_rls_routes: publicApiKey ? publicApiKey.type : false,
       web_origin: originValid,
       request_origin_allowed: originMatches
     }
