@@ -910,7 +910,7 @@ function toRow(anime, screenshots = []) {
 async function readRows(ids) {
   if (!ids.length) return [];
   const { rows } = await pool.query(
-    'SELECT *, shikimori_id::double precision AS shikimori_id FROM public.anime_catalog WHERE shikimori_id = ANY($1::bigint[]) ORDER BY shikimori_id',
+    'SELECT shikimori_id::double precision AS shikimori_id, title_en, title_ru, description, rating, episodes, release_year, status, genres, screenshots, poster_path, banner_path, source, fetched_at FROM public.anime_catalog WHERE shikimori_id = ANY($1::bigint[]) ORDER BY shikimori_id',
     [ids]
   );
   return rows;
