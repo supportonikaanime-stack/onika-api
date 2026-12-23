@@ -493,30 +493,30 @@ app.post(`${sessionPath}/my-list`, sessionDataRoute(readOwnList));
 const personalPath = '/api/personal';
 const interfaceProfileFields = personalProfileFields +
   ',unlocked_achievements,active_banner,active_frame,active_title,active_effect,active_badge';
-const personalRateLimitBuckets = new Map();
 const personalRateLimitRules = Object.freeze({
   '/player-progress': {limit: 60, windowMs: 60000},
   '/player-progress-save': {limit: 120, windowMs: 60000},
   '/player-xp-submit': {limit: 30, windowMs: 60000}
 });
-function personalRateLimitRetryMs(userId, route) {
+async function personalRateLimitRetryMs(userId, route) {
   const rule = personalRateLimitRules[route];
   if (!rule) return 0;
-  const now = Date.now();
-  if (personalRateLimitBuckets.size > 10000) {
-    for (const [key, bucket] of personalRateLimitBuckets) {
-      if (bucket.resetAt <= now) personalRateLimitBuckets.delete(key);
-    }
+
+  const response = await supabaseServiceUpstream('/rest/v1/rpc/oa_api_rate_limit_consume_server', {
+    p_key: userId + ':' + route,
+    p_limit: rule.limit,
+    p_window_ms: rule.windowMs
+  });
+  if (!response.ok) throw new Error('Personal API rate limiter unavailable');
+
+  const result = await response.json().catch(() => null);
+  if (!result || typeof result.allowed !== 'boolean') {
+    throw new Error('Invalid personal API rate limiter response');
   }
-  const key = userId + ':' + route;
-  let bucket = personalRateLimitBuckets.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    bucket = {count: 0, resetAt: now + rule.windowMs};
-    personalRateLimitBuckets.set(key, bucket);
-  }
-  if (bucket.count >= rule.limit) return Math.max(1000, bucket.resetAt - now);
-  bucket.count++;
-  return 0;
+  if (result.allowed) return 0;
+  return Number.isSafeInteger(result.retry_after_ms)
+    ? Math.max(1000, result.retry_after_ms)
+    : rule.windowMs;
 }
 app.use(personalPath, (req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -556,7 +556,7 @@ function personalReadRoute(handler) {
       const user = sessionUser(await check.json());
       if (!user) return res.status(502).json({error: 'user_data_unavailable'});
       const route = req.path.slice(personalPath.length) || '/';
-      const retryMs = personalRateLimitRetryMs(user.id, route);
+      const retryMs = await personalRateLimitRetryMs(user.id, route);
       if (retryMs > 0) {
         res.set('Retry-After', String(Math.ceil(retryMs / 1000)));
         return res.status(429).json({error: 'rate_limited', retry_after_ms: retryMs});
