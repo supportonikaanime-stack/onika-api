@@ -61,15 +61,15 @@ export default {
     headers.delete("forwarded");
 
     try {
-      const upstreamRequest = new Request(upstreamUrl, {
-        method,
-        headers,
-        body: method === "GET" || method === "HEAD" ? undefined : request.body,
-        duplex: "half",
-        redirect: "manual",
-        signal: request.signal
-      });
-      const upstream = await fetch(upstreamRequest);
+      const upstreamRequest = new Request(upstreamUrl, request);
+      for (const name of HOP_BY_HOP_HEADERS) upstreamRequest.headers.delete(name);
+      upstreamRequest.headers.delete("host");
+      upstreamRequest.headers.delete("x-forwarded-for");
+      upstreamRequest.headers.delete("x-forwarded-host");
+      upstreamRequest.headers.delete("x-real-ip");
+      upstreamRequest.headers.delete("forwarded");
+      const safeRequest = new Request(upstreamRequest, { redirect: "manual" });
+      const upstream = await fetch(safeRequest);
 
       // Do not follow redirects to arbitrary hosts. All API endpoints are expected
       // to answer directly; a redirect would make the browser bypass this relay.
