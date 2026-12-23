@@ -1,0 +1,8 @@
+name = "onika-api-edge"
+main = "worker.js"
+compatibility_date = "2026-12-23"
+workers_dev = true
+preview_urls = false
+
+[vars]
+API_ORIGIN = "https://onika-api.relaxdev.ru"
