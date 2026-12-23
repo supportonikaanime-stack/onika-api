@@ -52,14 +52,6 @@ export default {
     const upstreamUrl = new URL(incoming.pathname + incoming.search, origin);
     if (upstreamUrl.origin !== origin.origin) return jsonError(400, "invalid_upstream");
 
-    const headers = new Headers(request.headers);
-    for (const name of HOP_BY_HOP_HEADERS) headers.delete(name);
-    headers.delete("host");
-    headers.delete("x-forwarded-for");
-    headers.delete("x-forwarded-host");
-    headers.delete("x-real-ip");
-    headers.delete("forwarded");
-
     try {
       const upstreamRequest = new Request(upstreamUrl, request);
       for (const name of HOP_BY_HOP_HEADERS) upstreamRequest.headers.delete(name);
