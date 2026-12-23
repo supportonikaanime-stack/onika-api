@@ -12,7 +12,7 @@ test("rejects paths outside the API surface", async () => {
 });
 
 test("rejects unsupported HTTP methods", async () => {
-  const request = new Request("https://onika-api-edge.example.workers.dev/health", { method: "TRACE" });
+  const request = new Request("https://onika-api-edge.example.workers.dev/health", { method: "DELETE" });
   const response = await worker.fetch(request, env);
   assert.equal(response.status, 405);
 });
@@ -21,7 +21,12 @@ test("forwards the fixed API path, authorization and browser origin", async (t) 
   const originalFetch = globalThis.fetch;
   let received;
   globalThis.fetch = async (request) => {
-    received = request;
+    received = {
+      url: request.url,
+      authorization: request.headers.get("authorization"),
+      origin: request.headers.get("origin"),
+      body: await request.text()
+    };
     return Response.json({ ok: true }, { status: 200 });
   };
   t.after(() => { globalThis.fetch = originalFetch; });
@@ -39,8 +44,9 @@ test("forwards the fixed API path, authorization and browser origin", async (t) 
 
   assert.equal(response.status, 200);
   assert.equal(received.url, "https://onika-api.relaxdev.ru/api/personal/player-progress?limit=20");
-  assert.equal(received.headers.get("authorization"), "Bearer test-access-token");
-  assert.equal(received.headers.get("origin"), "https://supportonikaanime-stack.github.io");
+  assert.equal(received.authorization, "Bearer test-access-token");
+  assert.equal(received.origin, "https://supportonikaanime-stack.github.io");
+  assert.deepEqual(JSON.parse(received.body), { items: [] });
   assert.deepEqual(await response.json(), { ok: true });
 });
 
