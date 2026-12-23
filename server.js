@@ -169,11 +169,9 @@ function writeSession(res, key, data) {
 function clearSession(res) {
   res.append('Set-Cookie', `${sessionCookie}=; ${sessionOptions}; Max-Age=0`);
 }
-function getSupabaseGatewayApiKey() {
+function getSupabasePublicApiKey() {
   const candidates = [
     {value: process.env['SUPABASE_PUBLISHABLE_KEY'], type: 'publishable'},
-    {value: process.env['SUPABASE_SECRET_KEY'], type: 'secret'},
-    {value: process.env['SUPABASE_SERVICE_ROLE_KEY'], type: 'service_role'},
     {value: process.env['SUPABASE_ANON_KEY'], type: 'anon'},
     {value: process.env['SUPABASE_KEY'], type: 'legacy'}
   ];
@@ -181,23 +179,20 @@ function getSupabaseGatewayApiKey() {
   for (const candidate of candidates) {
     const key = typeof candidate.value === 'string' ? candidate.value.trim() : '';
     if (!key || key.length > 8192) continue;
-    if (candidate.type === 'publishable' && /^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(key)) return {key, type: candidate.type};
-    if (candidate.type === 'secret' && /^sb_secret_[A-Za-z0-9_-]{20,}$/.test(key)) return {key, type: candidate.type};
-
+    if (candidate.type === 'publishable' && /^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(key)) {
+      return {key, type: candidate.type};
+    }
     try {
       const parts = key.split('.');
       if (parts.length !== 3 || !parts.every(part => /^[A-Za-z0-9_-]+$/.test(part))) continue;
       const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-      if (candidate.type === 'service_role' && claims?.role === 'service_role') return {key, type: candidate.type};
-      if (['anon', 'legacy'].includes(candidate.type) && claims?.role === 'anon') return {key, type: 'anon'};
+      if (claims?.role === 'anon') return {key, type: 'anon'};
     } catch {
-      // Ignore malformed environment values and try the next supported key.
+      // Ignore malformed environment values and try the next public key.
     }
   }
-
   return null;
 }
-
 function getSupabaseProjectUrl() {
   const raw = typeof process.env.SUPABASE_URL === 'string' ? process.env.SUPABASE_URL.trim() : '';
   const project = new URL(raw);
@@ -208,7 +203,7 @@ function getSupabaseProjectUrl() {
 
 async function sessionUpstream(path, {token, body, method = 'POST', prefer} = {}) {
   const project = getSupabaseProjectUrl();
-  const apiKey = getSupabaseGatewayApiKey();
+  const apiKey = getSupabasePublicApiKey();
   if (!apiKey) throw new Error('Supabase gateway API key is not configured');
 
   return fetch(new URL(path, project), {
@@ -249,35 +244,34 @@ function getSupabaseServiceCredentials() {
 
   return null;
 }
-async function supabaseServiceUpstream(path, body) {
+async function supabaseAuthUpstream(accessToken) {
   const credentials = getSupabaseServiceCredentials();
-  let project;
-  try {
-    project = new URL(process.env.SUPABASE_URL?.trim());
-  } catch {
-    throw new Error('Supabase URL is not configured');
+  const project = getSupabaseProjectUrl();
+  if (!credentials) throw new Error('Supabase service credentials are not configured');
+  if (typeof accessToken !== 'string' || accessToken.length > 8192 ||
+      !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(accessToken)) {
+    throw new Error('Invalid Supabase user access token');
   }
+  return fetch(new URL('/auth/v1/user', project), {
+    method: 'GET', redirect: 'error', signal: AbortSignal.timeout(8000),
+    headers: {
+      apikey: credentials.key,
+      Authorization: 'Bearer ' + accessToken,
+      Accept: 'application/json'
+    }
+  });
+}
 
-  if (!credentials || project.protocol !== 'https:' || project.username || project.password || project.port ||
-      project.pathname !== '/' || project.search || project.hash) {
-    throw new Error('Supabase service credentials are not configured');
-  }
-
-  const headers = {
-    apikey: credentials.key,
-    Accept: 'application/json',
-    'Content-Type': 'application/json'
-  };
-  // Legacy service_role keys are JWTs and also belong in Authorization.
-  // Modern sb_secret_* keys are sent only as apikey; they are not JWT bearer tokens.
+async function supabaseServiceUpstream(path, body, method = 'POST') {
+  const credentials = getSupabaseServiceCredentials();
+  const project = getSupabaseProjectUrl();
+  if (!credentials) throw new Error('Supabase service credentials are not configured');
+  const headers = { apikey: credentials.key, Accept: 'application/json' };
   if (credentials.authorization) headers.Authorization = credentials.authorization;
-
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
   return fetch(new URL(path, project), {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(8000),
-    headers,
-    body: JSON.stringify(body)
+    method, redirect: 'error', signal: AbortSignal.timeout(8000), headers,
+    ...(body !== undefined ? {body: JSON.stringify(body)} : {})
   });
 }
 // Only these SDK session operations are relayed. No arbitrary upstream URLs.
@@ -517,7 +511,7 @@ function personalReadRoute(handler) {
     if (!match) return res.status(401).json({error: 'session_required'});
     const access = match[1];
     try {
-      const check = await sessionUpstream('/auth/v1/user', {token: access, method: 'GET'});
+      const check = await supabaseAuthUpstream(access);
       if ([401, 403].includes(check.status)) return res.status(401).json({error: 'session_required'});
       if (!check.ok) return res.status(502).json({error: 'user_data_unavailable'});
       const user = sessionUser(await check.json());
