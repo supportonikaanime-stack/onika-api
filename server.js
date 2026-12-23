@@ -700,10 +700,14 @@ app.post(`${personalPath}/player-progress-save`, personalReadRoute(async (req, r
   }
   const seen = new Set();
   const items = [];
+  const latestAcceptedTimestamp = Date.now() + 120000;
   for (const item of batch) {
-    // Device timestamps are never trusted; the API clock is used for played_ms.
-    const row = personalProgressRow({...item, updated: Date.now()});
-    if (!row) return res.status(400).json({error: 'invalid_input'});
+    // The client timestamp is translated to server time using the offset from the latest pull.
+    // The database only accepts a newer timestamp, so an old offline snapshot cannot overwrite newer progress.
+    const row = personalProgressRow(item);
+    if (!row || row.played_ms > latestAcceptedTimestamp) {
+      return res.status(400).json({error: 'invalid_input'});
+    }
     const key = JSON.stringify([row.anime_id, row.release_key, row.ordinal]);
     if (seen.has(key)) return res.status(400).json({error: 'invalid_input'});
     seen.add(key);
@@ -725,7 +729,7 @@ app.post(`${personalPath}/player-progress-save`, personalReadRoute(async (req, r
   }
   const saved = rows.map(personalProgressToClient);
   if (saved.some(row => !row)) return res.status(502).json({error: 'player_progress_unavailable'});
-  return res.json({items: saved});
+  return res.json({items: saved, serverTime: Date.now()});
 }));
 app.post(`${personalPath}/player-xp-submit`, personalReadRoute(async (req, res, active) => {
   res.set('Cache-Control', 'no-store');
