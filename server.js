@@ -1160,6 +1160,7 @@ app.get('/health/xp', (_req, res) => {
 app.get('/health/player-progress', (req, res) => {
   res.set('Cache-Control', 'no-store');
   const serviceCredentials = getSupabaseServiceCredentials();
+  const publicApiKey = getSupabasePublicApiKey();
   const configuredOrigin = typeof process.env.ONIKA_WEB_ORIGIN === 'string'
     ? process.env.ONIKA_WEB_ORIGIN.trim() : '';
   let originValid = false;
@@ -1180,6 +1181,7 @@ app.get('/health/player-progress', (req, res) => {
     checks: {
       supabase_url: projectValid,
       supabase_service_key: serviceCredentials ? serviceCredentials.type : false,
+      supabase_public_key_for_rls_routes: publicApiKey ? publicApiKey.type : false,
       web_origin: originValid,
       request_origin_allowed: originMatches
     }
