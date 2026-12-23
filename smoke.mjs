@@ -8,7 +8,7 @@ const get = async (path, options) => {
   return res.json();
 };
 const health = await get('/health');
-assert.equal(health.build, 'devices-sync-1');
+assert.equal(health.build, 'session-relay-1');
 for (const path of ['/health/supabase','/health/db']) assert.equal((await get(path)).ok, true);
 assert.equal((await get('/health/media')).images, 'populated');
 const preflight = await fetch(new URL('/api/personal/player-progress',root), {
