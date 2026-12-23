@@ -75,10 +75,10 @@ BEGIN
         'allowed', v_allowed,
         'retry_after_ms',
         CASE WHEN v_allowed THEN 0
-             ELSE pg_catalog.greatest(
+             ELSE GREATEST(
                  1000,
                  pg_catalog.ceil(
-                     pg_catalog.extract(epoch FROM (v_expires_at - v_now)) * 1000
+                     extract(epoch FROM (v_expires_at - v_now)) * 1000
                  )::bigint
              )
         END
