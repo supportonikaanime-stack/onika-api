@@ -249,7 +249,7 @@ async function supabaseAuthUpstream(accessToken) {
   const project = getSupabaseProjectUrl();
   if (!credentials) throw new Error('Supabase service credentials are not configured');
   if (typeof accessToken !== 'string' || accessToken.length > 8192 ||
-      !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(accessToken)) {
+      !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(accessToken)) {
     throw new Error('Invalid Supabase user access token');
   }
   return fetch(new URL('/auth/v1/user', project), {
