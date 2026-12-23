@@ -4,6 +4,20 @@ import cors from 'cors';
 import pg from 'pg';
 
 const app = express();
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  });
+  if (req.secure || req.get('x-forwarded-proto') === 'https') {
+    res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
 const PORT = Number(process.env.PORT || 10000);
 const DATABASE_URL = process.env.DATABASE_URL;
 const pool = DATABASE_URL ? new pg.Pool({
@@ -949,6 +963,8 @@ async function shiki(path) {
   const normalizedPath = String(path).replace(/^\/+/, '');
   const url = new URL(`${SHIKIMORI_API}/${normalizedPath}`);
   const response = await fetch(url, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(7000),
     headers: {
       Accept: 'application/json',
       'User-Agent': 'OnikaAnime/1.0'
