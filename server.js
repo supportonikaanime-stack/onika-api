@@ -169,11 +169,9 @@ function writeSession(res, key, data) {
 function clearSession(res) {
   res.append('Set-Cookie', `${sessionCookie}=; ${sessionOptions}; Max-Age=0`);
 }
-function getSupabaseGatewayApiKey() {
+function getSupabasePublicApiKey() {
   const candidates = [
     {value: process.env['SUPABASE_PUBLISHABLE_KEY'], type: 'publishable'},
-    {value: process.env['SUPABASE_SECRET_KEY'], type: 'secret'},
-    {value: process.env['SUPABASE_SERVICE_ROLE_KEY'], type: 'service_role'},
     {value: process.env['SUPABASE_ANON_KEY'], type: 'anon'},
     {value: process.env['SUPABASE_KEY'], type: 'legacy'}
   ];
@@ -181,23 +179,20 @@ function getSupabaseGatewayApiKey() {
   for (const candidate of candidates) {
     const key = typeof candidate.value === 'string' ? candidate.value.trim() : '';
     if (!key || key.length > 8192) continue;
-    if (candidate.type === 'publishable' && /^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(key)) return {key, type: candidate.type};
-    if (candidate.type === 'secret' && /^sb_secret_[A-Za-z0-9_-]{20,}$/.test(key)) return {key, type: candidate.type};
-
+    if (candidate.type === 'publishable' && /^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(key)) {
+      return {key, type: candidate.type};
+    }
     try {
       const parts = key.split('.');
       if (parts.length !== 3 || !parts.every(part => /^[A-Za-z0-9_-]+$/.test(part))) continue;
       const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-      if (candidate.type === 'service_role' && claims?.role === 'service_role') return {key, type: candidate.type};
-      if (['anon', 'legacy'].includes(candidate.type) && claims?.role === 'anon') return {key, type: 'anon'};
+      if (claims?.role === 'anon') return {key, type: 'anon'};
     } catch {
-      // Ignore malformed environment values and try the next supported key.
+      // Ignore malformed environment values and try the next public key.
     }
   }
-
   return null;
 }
-
 function getSupabaseProjectUrl() {
   const raw = typeof process.env.SUPABASE_URL === 'string' ? process.env.SUPABASE_URL.trim() : '';
   const project = new URL(raw);
@@ -208,7 +203,7 @@ function getSupabaseProjectUrl() {
 
 async function sessionUpstream(path, {token, body, method = 'POST', prefer} = {}) {
   const project = getSupabaseProjectUrl();
-  const apiKey = getSupabaseGatewayApiKey();
+  const apiKey = getSupabasePublicApiKey();
   if (!apiKey) throw new Error('Supabase gateway API key is not configured');
 
   return fetch(new URL(path, project), {
@@ -249,35 +244,34 @@ function getSupabaseServiceCredentials() {
 
   return null;
 }
-async function supabaseServiceUpstream(path, body) {
+async function supabaseAuthUpstream(accessToken) {
   const credentials = getSupabaseServiceCredentials();
-  let project;
-  try {
-    project = new URL(process.env.SUPABASE_URL?.trim());
-  } catch {
-    throw new Error('Supabase URL is not configured');
+  const project = getSupabaseProjectUrl();
+  if (!credentials) throw new Error('Supabase service credentials are not configured');
+  if (typeof accessToken !== 'string' || accessToken.length > 8192 ||
+      !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(accessToken)) {
+    throw new Error('Invalid Supabase user access token');
   }
+  return fetch(new URL('/auth/v1/user', project), {
+    method: 'GET', redirect: 'error', signal: AbortSignal.timeout(8000),
+    headers: {
+      apikey: credentials.key,
+      Authorization: 'Bearer ' + accessToken,
+      Accept: 'application/json'
+    }
+  });
+}
 
-  if (!credentials || project.protocol !== 'https:' || project.username || project.password || project.port ||
-      project.pathname !== '/' || project.search || project.hash) {
-    throw new Error('Supabase service credentials are not configured');
-  }
-
-  const headers = {
-    apikey: credentials.key,
-    Accept: 'application/json',
-    'Content-Type': 'application/json'
-  };
-  // Legacy service_role keys are JWTs and also belong in Authorization.
-  // Modern sb_secret_* keys are sent only as apikey; they are not JWT bearer tokens.
+async function supabaseServiceUpstream(path, body, method = 'POST') {
+  const credentials = getSupabaseServiceCredentials();
+  const project = getSupabaseProjectUrl();
+  if (!credentials) throw new Error('Supabase service credentials are not configured');
+  const headers = { apikey: credentials.key, Accept: 'application/json' };
   if (credentials.authorization) headers.Authorization = credentials.authorization;
-
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
   return fetch(new URL(path, project), {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(8000),
-    headers,
-    body: JSON.stringify(body)
+    method, redirect: 'error', signal: AbortSignal.timeout(8000), headers,
+    ...(body !== undefined ? {body: JSON.stringify(body)} : {})
   });
 }
 // Only these SDK session operations are relayed. No arbitrary upstream URLs.
@@ -485,6 +479,31 @@ app.post(`${sessionPath}/my-list`, sessionDataRoute(readOwnList));
 const personalPath = '/api/personal';
 const interfaceProfileFields = personalProfileFields +
   ',unlocked_achievements,active_banner,active_frame,active_title,active_effect,active_badge';
+const personalRateLimitBuckets = new Map();
+const personalRateLimitRules = Object.freeze({
+  '/player-progress': {limit: 60, windowMs: 60000},
+  '/player-progress-save': {limit: 120, windowMs: 60000},
+  '/player-xp-submit': {limit: 30, windowMs: 60000}
+});
+function personalRateLimitRetryMs(userId, route) {
+  const rule = personalRateLimitRules[route];
+  if (!rule) return 0;
+  const now = Date.now();
+  if (personalRateLimitBuckets.size > 10000) {
+    for (const [key, bucket] of personalRateLimitBuckets) {
+      if (bucket.resetAt <= now) personalRateLimitBuckets.delete(key);
+    }
+  }
+  const key = userId + ':' + route;
+  let bucket = personalRateLimitBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = {count: 0, resetAt: now + rule.windowMs};
+    personalRateLimitBuckets.set(key, bucket);
+  }
+  if (bucket.count >= rule.limit) return Math.max(1000, bucket.resetAt - now);
+  bucket.count++;
+  return 0;
+}
 app.use(personalPath, (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   res.vary('Origin');
@@ -517,11 +536,17 @@ function personalReadRoute(handler) {
     if (!match) return res.status(401).json({error: 'session_required'});
     const access = match[1];
     try {
-      const check = await sessionUpstream('/auth/v1/user', {token: access, method: 'GET'});
+      const check = await supabaseAuthUpstream(access);
       if ([401, 403].includes(check.status)) return res.status(401).json({error: 'session_required'});
       if (!check.ok) return res.status(502).json({error: 'user_data_unavailable'});
       const user = sessionUser(await check.json());
       if (!user) return res.status(502).json({error: 'user_data_unavailable'});
+      const route = req.path.slice(personalPath.length) || '/';
+      const retryMs = personalRateLimitRetryMs(user.id, route);
+      if (retryMs > 0) {
+        res.set('Retry-After', String(Math.ceil(retryMs / 1000)));
+        return res.status(429).json({error: 'rate_limited', retry_after_ms: retryMs});
+      }
       return await handler(req, res, {user, data: {access}});
     } catch (error) {
       // Never log tokens or request bodies. Keep the route and error class for diagnosis.
@@ -651,41 +676,57 @@ function personalProgressToClient(row) {
 }
 
 app.post(`${personalPath}/player-progress`, personalReadRoute(async (_req, res, active) => {
-  const params = new URLSearchParams({select: personalProgressFields, user_id: `eq.${active.user.id}`,
-    order: 'played_ms.desc,anime_id.asc,release_key.asc,ordinal.asc', limit: '600'});
-  const rows = await sessionReadRows(active, 'onika_player_progress', params);
+  // active.user.id comes only from the verified Supabase access token.
+  // The browser cannot supply a user id or a query filter for this service-role request.
+  const params = new URLSearchParams({
+    select: personalProgressFields,
+    user_id: 'eq.' + active.user.id,
+    order: 'played_ms.desc,anime_id.asc,release_key.asc,ordinal.asc',
+    limit: '600'
+  });
+  const result = await supabaseServiceUpstream('/rest/v1/onika_player_progress?' + params.toString(), undefined, 'GET');
+  if (!result.ok) {
+    console.error('Player progress read failed:', result.status);
+    return res.status(502).json({error: 'player_progress_unavailable'});
+  }
+  const rows = await result.json().catch(() => null);
+  if (!Array.isArray(rows)) return res.status(502).json({error: 'player_progress_unavailable'});
   return res.json({items: rows.map(personalProgressToClient).filter(Boolean), serverTime: Date.now()});
 }));
-
 app.post(`${personalPath}/player-progress-save`, personalReadRoute(async (req, res, active) => {
   const batch = req.body?.items;
   if (!Array.isArray(batch) || !batch.length || batch.length > 12) {
     return res.status(400).json({error: 'invalid_input'});
   }
   const seen = new Set();
-  const ceiling = Date.now() + 60000;
   const items = [];
   for (const item of batch) {
-    // Use the API server's clock, not the device clock. Device clocks can
-    // drift and otherwise make valid progress updates look older than another device's.
+    // Device timestamps are never trusted; the API clock is used for played_ms.
     const row = personalProgressRow({...item, updated: Date.now()});
     if (!row) return res.status(400).json({error: 'invalid_input'});
     const key = JSON.stringify([row.anime_id, row.release_key, row.ordinal]);
     if (seen.has(key)) return res.status(400).json({error: 'invalid_input'});
     seen.add(key);
-    items.push({...row, played_ms: Math.min(row.played_ms, ceiling)});
+    items.push(row);
   }
-  const result = await sessionUpstream('/rest/v1/rpc/onika_save_player_progress', {
-    token: active.data.access, body: {p_items: items}
+  // p_uid is not accepted from the browser. It comes only from the JWT verified
+  // by personalReadRoute, and the database RPC is executable by service_role only.
+  const result = await supabaseServiceUpstream('/rest/v1/rpc/oa_player_progress_save_server', {
+    p_uid: active.user.id,
+    p_items: items
   });
-  if (!result.ok) throw new Error('Player progress write failed');
-  const rows = await result.json();
-  if (!Array.isArray(rows) || rows.length !== items.length) throw new Error('Unexpected progress write response');
+  if (!result.ok) {
+    console.error('Player progress write failed:', result.status);
+    return res.status(502).json({error: 'player_progress_unavailable'});
+  }
+  const rows = await result.json().catch(() => null);
+  if (!Array.isArray(rows) || rows.length !== items.length) {
+    return res.status(502).json({error: 'player_progress_unavailable'});
+  }
   const saved = rows.map(personalProgressToClient);
-  if (saved.some(row => !row)) throw new Error('Unexpected progress row');
+  if (saved.some(row => !row)) return res.status(502).json({error: 'player_progress_unavailable'});
   return res.json({items: saved});
 }));
-
 app.post(`${personalPath}/player-xp-submit`, personalReadRoute(async (req, res, active) => {
   res.set('Cache-Control', 'no-store');
   const body = req.body;
@@ -1147,9 +1188,10 @@ app.get('/health/xp', (_req, res) => {
   return res.json({ok: true, xp: 'ready'});
 });
 
-app.get('/health/player-progress', (req, res) => {
+app.get('/health/player-progress', async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  const gatewayKey = getSupabaseGatewayApiKey();
+  const serviceCredentials = getSupabaseServiceCredentials();
+  const publicApiKey = getSupabasePublicApiKey();
   const configuredOrigin = typeof process.env.ONIKA_WEB_ORIGIN === 'string'
     ? process.env.ONIKA_WEB_ORIGIN.trim() : '';
   let originValid = false;
@@ -1163,13 +1205,27 @@ app.get('/health/player-progress', (req, res) => {
   try { getSupabaseProjectUrl(); projectValid = true; } catch {}
   const requestOrigin = req.get('Origin');
   const originMatches = requestOrigin ? requestOrigin === configuredOrigin : null;
-  const ready = Boolean(gatewayKey && projectValid && originValid);
+
+  let dataApiReachable = false;
+  if (serviceCredentials && projectValid) {
+    try {
+      const probe = await supabaseServiceUpstream(
+        '/rest/v1/onika_player_progress?select=user_id&limit=0', undefined, 'GET'
+      );
+      dataApiReachable = probe.ok;
+      if (!probe.ok) await probe.body?.cancel();
+    } catch {}
+  }
+
+  const ready = Boolean(serviceCredentials && projectValid && originValid && dataApiReachable);
   res.status(ready ? 200 : 503).json({
     ok: ready,
-    player_progress: ready ? 'configured' : 'not_configured',
+    player_progress: ready ? 'ready' : 'not_ready',
     checks: {
       supabase_url: projectValid,
-      supabase_gateway_key: gatewayKey ? gatewayKey.type : false,
+      supabase_service_key: serviceCredentials ? serviceCredentials.type : false,
+      supabase_data_api: dataApiReachable,
+      supabase_public_key_for_other_rls_routes: publicApiKey ? publicApiKey.type : false,
       web_origin: originValid,
       request_origin_allowed: originMatches
     }

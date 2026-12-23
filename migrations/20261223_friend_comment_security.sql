@@ -193,13 +193,13 @@ BEGIN
   END IF;
 
   SELECT
-    pg_catalog.coalesce(pg_catalog.nullif(pg_catalog.btrim(u.name), ''), 'Пользователь'),
-    pg_catalog.nullif(pg_catalog.btrim(u.avatar_url), '')
+    COALESCE(NULLIF(pg_catalog.btrim(u.name), ''), 'Пользователь'),
+    NULLIF(pg_catalog.btrim(u.avatar_url), '')
   INTO v_name, v_avatar
   FROM public.users AS u
   WHERE u.id = v_actor;
 
-  NEW.user_name := pg_catalog.left(pg_catalog.coalesce(v_name, 'Пользователь'), 120);
+  NEW.user_name := pg_catalog.left(COALESCE(v_name, 'Пользователь'), 120);
   NEW.user_avatar := v_avatar;
   RETURN NEW;
 END;
