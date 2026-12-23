@@ -190,13 +190,13 @@ function getSupabaseServiceCredentials() {
   // Supabase now supports both opaque sb_secret_* keys and legacy service_role JWTs.
   // Prefer the modern server-only secret key, but keep the legacy name for existing hosts.
   const candidates = [
-    process.env.SUPABASE_SECRET_KEY,
-    process.env.SUPABASE_SERVICE_ROLE_KEY
+    process.env['SUPABASE_SECRET_KEY'],
+    process.env['SUPABASE_SERVICE_ROLE_KEY']
   ];
 
   for (const raw of candidates) {
     const key = typeof raw === 'string' ? raw.trim() : '';
-    if (!key || key.length > 8192 || /\\s/.test(key)) continue;
+    if (!key || key.length > 8192) continue;
 
     if (/^sb_secret_[A-Za-z0-9_-]{20,}$/.test(key)) {
       return {key, authorization: null, type: 'secret'};
