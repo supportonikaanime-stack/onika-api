@@ -169,18 +169,51 @@ function writeSession(res, key, data) {
 function clearSession(res) {
   res.append('Set-Cookie', `${sessionCookie}=; ${sessionOptions}; Max-Age=0`);
 }
-async function sessionUpstream(path, {token, body, method = 'POST', prefer} = {}) {
-  const project = new URL(process.env.SUPABASE_URL?.trim());
-  const key = process.env.SUPABASE_PUBLISHABLE_KEY?.trim();
-  if (!key || project.protocol !== 'https:' || project.username || project.password || project.port ||
-      project.pathname !== '/' || project.search || project.hash) throw new Error('Invalid Supabase config');
-  if (!key.startsWith('sb_publishable_')) {
-    const pieces = key.split('.');
-    if (pieces.length !== 3 || JSON.parse(Buffer.from(pieces[1], 'base64url').toString('utf8'))?.role !== 'anon') throw new Error('Invalid Supabase key');
+function getSupabaseGatewayApiKey() {
+  const candidates = [
+    {value: process.env['SUPABASE_PUBLISHABLE_KEY'], type: 'publishable'},
+    {value: process.env['SUPABASE_SECRET_KEY'], type: 'secret'},
+    {value: process.env['SUPABASE_SERVICE_ROLE_KEY'], type: 'service_role'},
+    {value: process.env['SUPABASE_ANON_KEY'], type: 'anon'},
+    {value: process.env['SUPABASE_KEY'], type: 'legacy'}
+  ];
+
+  for (const candidate of candidates) {
+    const key = typeof candidate.value === 'string' ? candidate.value.trim() : '';
+    if (!key || key.length > 8192) continue;
+    if (candidate.type === 'publishable' && /^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(key)) return {key, type: candidate.type};
+    if (candidate.type === 'secret' && /^sb_secret_[A-Za-z0-9_-]{20,}$/.test(key)) return {key, type: candidate.type};
+
+    try {
+      const parts = key.split('.');
+      if (parts.length !== 3 || !parts.every(part => /^[A-Za-z0-9_-]+$/.test(part))) continue;
+      const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      if (candidate.type === 'service_role' && claims?.role === 'service_role') return {key, type: candidate.type};
+      if (['anon', 'legacy'].includes(candidate.type) && claims?.role === 'anon') return {key, type: 'anon'};
+    } catch {
+      // Ignore malformed environment values and try the next supported key.
+    }
   }
+
+  return null;
+}
+
+function getSupabaseProjectUrl() {
+  const raw = typeof process.env.SUPABASE_URL === 'string' ? process.env.SUPABASE_URL.trim() : '';
+  const project = new URL(raw);
+  if (project.protocol !== 'https:' || project.username || project.password || project.port ||
+      project.pathname !== '/' || project.search || project.hash) throw new Error('Invalid Supabase URL');
+  return project;
+}
+
+async function sessionUpstream(path, {token, body, method = 'POST', prefer} = {}) {
+  const project = getSupabaseProjectUrl();
+  const apiKey = getSupabaseGatewayApiKey();
+  if (!apiKey) throw new Error('Supabase gateway API key is not configured');
+
   return fetch(new URL(path, project), {
     method, redirect: 'error', signal: AbortSignal.timeout(8000),
-    headers: { apikey: key, Accept: 'application/json', ...(token ? {Authorization: `Bearer ${token}`} : {}),
+    headers: { apikey: apiKey.key, Accept: 'application/json', ...(token ? {Authorization: `Bearer ${token}`} : {}),
       ...(body ? {'Content-Type': 'application/json'} : {}),
       ...(prefer ? {Prefer: prefer} : {}) },
     ...(body ? {body: JSON.stringify(body)} : {})
@@ -490,7 +523,9 @@ function personalReadRoute(handler) {
       const user = sessionUser(await check.json());
       if (!user) return res.status(502).json({error: 'user_data_unavailable'});
       return await handler(req, res, {user, data: {access}});
-    } catch {
+    } catch (error) {
+      // Never log tokens or request bodies. Keep the route and error class for diagnosis.
+      console.error('Personal API failure:', req.path, error?.code || error?.name || 'unknown');
       return res.status(502).json({error: 'user_data_unavailable'});
     }
   };
@@ -1105,15 +1140,40 @@ app.get('/health/xp', (_req, res) => {
   res.set('Cache-Control', 'no-store');
   if (!getSupabaseServiceCredentials()) return res.status(503).json({ok: false, xp: 'not_configured'});
   try {
-    const project = new URL(process.env.SUPABASE_URL?.trim());
-    if (project.protocol !== 'https:' || project.username || project.password || project.port ||
-        project.pathname !== '/' || project.search || project.hash) {
-      return res.status(503).json({ok: false, xp: 'not_configured'});
-    }
+    getSupabaseProjectUrl();
   } catch {
     return res.status(503).json({ok: false, xp: 'not_configured'});
   }
   return res.json({ok: true, xp: 'ready'});
+});
+
+app.get('/health/player-progress', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const gatewayKey = getSupabaseGatewayApiKey();
+  const configuredOrigin = typeof process.env.ONIKA_WEB_ORIGIN === 'string'
+    ? process.env.ONIKA_WEB_ORIGIN.trim() : '';
+  let originValid = false;
+  try {
+    const origin = new URL(configuredOrigin);
+    originValid = origin.protocol === 'https:' && !origin.username && !origin.password &&
+      !origin.port && origin.pathname === '/' && !origin.search && !origin.hash &&
+      origin.origin === configuredOrigin;
+  } catch {}
+  let projectValid = false;
+  try { getSupabaseProjectUrl(); projectValid = true; } catch {}
+  const requestOrigin = req.get('Origin');
+  const originMatches = requestOrigin ? requestOrigin === configuredOrigin : null;
+  const ready = Boolean(gatewayKey && projectValid && originValid);
+  res.status(ready ? 200 : 503).json({
+    ok: ready,
+    player_progress: ready ? 'configured' : 'not_configured',
+    checks: {
+      supabase_url: projectValid,
+      supabase_gateway_key: gatewayKey ? gatewayKey.type : false,
+      web_origin: originValid,
+      request_origin_allowed: originMatches
+    }
+  });
 });
 
 app.get('/health', (_req, res) => res.json({ ok: true, build: 'session-relay-1' }));
