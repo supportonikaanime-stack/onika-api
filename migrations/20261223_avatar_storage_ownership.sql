@@ -12,7 +12,7 @@ CREATE POLICY "Users can upload only their own avatar"
     bucket_id = 'avatars'
     AND auth.uid() IS NOT NULL
     AND pg_catalog.left(name, 37) = auth.uid()::text || '_'
-    AND pg_catalog.position('/' IN name) = 0
+    AND pg_catalog.strpos(name, '/') = 0
   );
 
 CREATE POLICY "Users can update only their own avatar"
@@ -23,13 +23,13 @@ CREATE POLICY "Users can update only their own avatar"
     bucket_id = 'avatars'
     AND auth.uid() IS NOT NULL
     AND pg_catalog.left(name, 37) = auth.uid()::text || '_'
-    AND pg_catalog.position('/' IN name) = 0
+    AND pg_catalog.strpos(name, '/') = 0
   )
   WITH CHECK (
     bucket_id = 'avatars'
     AND auth.uid() IS NOT NULL
     AND pg_catalog.left(name, 37) = auth.uid()::text || '_'
-    AND pg_catalog.position('/' IN name) = 0
+    AND pg_catalog.strpos(name, '/') = 0
   );
 
 UPDATE storage.buckets
