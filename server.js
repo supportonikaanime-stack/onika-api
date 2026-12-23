@@ -645,41 +645,57 @@ function personalProgressToClient(row) {
 }
 
 app.post(`${personalPath}/player-progress`, personalReadRoute(async (_req, res, active) => {
-  const params = new URLSearchParams({select: personalProgressFields, user_id: `eq.${active.user.id}`,
-    order: 'played_ms.desc,anime_id.asc,release_key.asc,ordinal.asc', limit: '600'});
-  const rows = await sessionReadRows(active, 'onika_player_progress', params);
+  // active.user.id comes only from the verified Supabase access token.
+  // The browser cannot supply a user id or a query filter for this service-role request.
+  const params = new URLSearchParams({
+    select: personalProgressFields,
+    user_id: 'eq.' + active.user.id,
+    order: 'played_ms.desc,anime_id.asc,release_key.asc,ordinal.asc',
+    limit: '600'
+  });
+  const result = await supabaseServiceUpstream('/rest/v1/onika_player_progress?' + params.toString(), undefined, 'GET');
+  if (!result.ok) {
+    console.error('Player progress read failed:', result.status);
+    return res.status(502).json({error: 'player_progress_unavailable'});
+  }
+  const rows = await result.json().catch(() => null);
+  if (!Array.isArray(rows)) return res.status(502).json({error: 'player_progress_unavailable'});
   return res.json({items: rows.map(personalProgressToClient).filter(Boolean), serverTime: Date.now()});
 }));
-
 app.post(`${personalPath}/player-progress-save`, personalReadRoute(async (req, res, active) => {
   const batch = req.body?.items;
   if (!Array.isArray(batch) || !batch.length || batch.length > 12) {
     return res.status(400).json({error: 'invalid_input'});
   }
   const seen = new Set();
-  const ceiling = Date.now() + 60000;
   const items = [];
   for (const item of batch) {
-    // Use the API server's clock, not the device clock. Device clocks can
-    // drift and otherwise make valid progress updates look older than another device's.
+    // Device timestamps are never trusted; the API clock is used for played_ms.
     const row = personalProgressRow({...item, updated: Date.now()});
     if (!row) return res.status(400).json({error: 'invalid_input'});
     const key = JSON.stringify([row.anime_id, row.release_key, row.ordinal]);
     if (seen.has(key)) return res.status(400).json({error: 'invalid_input'});
     seen.add(key);
-    items.push({...row, played_ms: Math.min(row.played_ms, ceiling)});
+    items.push(row);
   }
-  const result = await sessionUpstream('/rest/v1/rpc/onika_save_player_progress', {
-    token: active.data.access, body: {p_items: items}
+  // p_uid is not accepted from the browser. It comes only from the JWT verified
+  // by personalReadRoute, and the database RPC is executable by service_role only.
+  const result = await supabaseServiceUpstream('/rest/v1/rpc/oa_player_progress_save_server', {
+    p_uid: active.user.id,
+    p_items: items
   });
-  if (!result.ok) throw new Error('Player progress write failed');
-  const rows = await result.json();
-  if (!Array.isArray(rows) || rows.length !== items.length) throw new Error('Unexpected progress write response');
+  if (!result.ok) {
+    console.error('Player progress write failed:', result.status);
+    return res.status(502).json({error: 'player_progress_unavailable'});
+  }
+  const rows = await result.json().catch(() => null);
+  if (!Array.isArray(rows) || rows.length !== items.length) {
+    return res.status(502).json({error: 'player_progress_unavailable'});
+  }
   const saved = rows.map(personalProgressToClient);
-  if (saved.some(row => !row)) throw new Error('Unexpected progress row');
+  if (saved.some(row => !row)) return res.status(502).json({error: 'player_progress_unavailable'});
   return res.json({items: saved});
 }));
-
 app.post(`${personalPath}/player-xp-submit`, personalReadRoute(async (req, res, active) => {
   res.set('Cache-Control', 'no-store');
   const body = req.body;
@@ -1143,7 +1159,7 @@ app.get('/health/xp', (_req, res) => {
 
 app.get('/health/player-progress', (req, res) => {
   res.set('Cache-Control', 'no-store');
-  const gatewayKey = getSupabaseGatewayApiKey();
+  const serviceCredentials = getSupabaseServiceCredentials();
   const configuredOrigin = typeof process.env.ONIKA_WEB_ORIGIN === 'string'
     ? process.env.ONIKA_WEB_ORIGIN.trim() : '';
   let originValid = false;
@@ -1157,13 +1173,13 @@ app.get('/health/player-progress', (req, res) => {
   try { getSupabaseProjectUrl(); projectValid = true; } catch {}
   const requestOrigin = req.get('Origin');
   const originMatches = requestOrigin ? requestOrigin === configuredOrigin : null;
-  const ready = Boolean(gatewayKey && projectValid && originValid);
+  const ready = Boolean(serviceCredentials && projectValid && originValid);
   res.status(ready ? 200 : 503).json({
     ok: ready,
     player_progress: ready ? 'configured' : 'not_configured',
     checks: {
       supabase_url: projectValid,
-      supabase_gateway_key: gatewayKey ? gatewayKey.type : false,
+      supabase_service_key: serviceCredentials ? serviceCredentials.type : false,
       web_origin: originValid,
       request_origin_allowed: originMatches
     }
