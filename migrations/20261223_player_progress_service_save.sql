@@ -49,8 +49,8 @@ BEGIN
            OR i.done IS NULL
            OR i.payload IS NULL
            OR pg_catalog.jsonb_typeof(i.payload) <> 'object'
-           OR pg_catalog.jsonb_typeof(i.payload->'position') <> 'number'
-           OR pg_catalog.jsonb_typeof(i.payload->'duration') <> 'number'
+           OR pg_catalog.jsonb_typeof(i.payload->'position') IS DISTINCT FROM 'number'
+           OR pg_catalog.jsonb_typeof(i.payload->'duration') IS DISTINCT FROM 'number'
     ) THEN
         RAISE EXCEPTION 'Invalid progress row'
             USING errcode = '22023';
@@ -115,4 +115,4 @@ GRANT SELECT ON TABLE public.onika_player_progress TO authenticated;
 
 -- Disable the older client-callable write path; the server-only function replaces it.
 REVOKE ALL ON FUNCTION public.onika_save_player_progress(jsonb)
-FROM PUBLIC, anon, authenticated;
+FROM PUBLIC, anon, authenticated, service_role;
