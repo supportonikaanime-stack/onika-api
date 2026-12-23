@@ -65,6 +65,7 @@ export default {
         method,
         headers,
         body: method === "GET" || method === "HEAD" ? undefined : request.body,
+        duplex: "half",
         redirect: "manual",
         signal: request.signal
       });
