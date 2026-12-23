@@ -186,35 +186,64 @@ async function sessionUpstream(path, {token, body, method = 'POST', prefer} = {}
     ...(body ? {body: JSON.stringify(body)} : {})
   });
 }
-function getSupabaseServiceRoleKey() {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!key || key.length > 8192) return null;
-  try {
-    const parts = key.split('.');
-    if (parts.length !== 3) return null;
-    const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-    return claims?.role === 'service_role' ? key : null;
-  } catch {
-    return null;
+function getSupabaseServiceCredentials() {
+  // Supabase now supports both opaque sb_secret_* keys and legacy service_role JWTs.
+  // Prefer the modern server-only secret key, but keep the legacy name for existing hosts.
+  const candidates = [
+    process.env.SUPABASE_SECRET_KEY,
+    process.env.SUPABASE_SERVICE_ROLE_KEY
+  ];
+
+  for (const raw of candidates) {
+    const key = typeof raw === 'string' ? raw.trim() : '';
+    if (!key || key.length > 8192 || /\\s/.test(key)) continue;
+
+    if (/^sb_secret_[A-Za-z0-9_-]{20,}$/.test(key)) {
+      return {key, authorization: null, type: 'secret'};
+    }
+
+    try {
+      const parts = key.split('.');
+      if (parts.length !== 3 || !parts.every(part => /^[A-Za-z0-9_-]+$/.test(part))) continue;
+      const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      if (claims?.role === 'service_role') {
+        return {key, authorization: `Bearer ${key}`, type: 'legacy'};
+      }
+    } catch {
+      // Ignore an invalid candidate and check the other supported variable.
+    }
   }
+
+  return null;
 }
 async function supabaseServiceUpstream(path, body) {
-  const project = new URL(process.env.SUPABASE_URL?.trim());
-  const key = getSupabaseServiceRoleKey();
-  if (!key || project.protocol !== 'https:' || project.username || project.password || project.port ||
-      project.pathname !== '/' || project.search || project.hash) {
-    throw new Error('Supabase service role is not configured');
+  const credentials = getSupabaseServiceCredentials();
+  let project;
+  try {
+    project = new URL(process.env.SUPABASE_URL?.trim());
+  } catch {
+    throw new Error('Supabase URL is not configured');
   }
+
+  if (!credentials || project.protocol !== 'https:' || project.username || project.password || project.port ||
+      project.pathname !== '/' || project.search || project.hash) {
+    throw new Error('Supabase service credentials are not configured');
+  }
+
+  const headers = {
+    apikey: credentials.key,
+    Accept: 'application/json',
+    'Content-Type': 'application/json'
+  };
+  // Legacy service_role keys are JWTs and also belong in Authorization.
+  // Modern sb_secret_* keys are sent only as apikey; they are not JWT bearer tokens.
+  if (credentials.authorization) headers.Authorization = credentials.authorization;
+
   return fetch(new URL(path, project), {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.timeout(8000),
-    headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
-      Accept: 'application/json',
-      'Content-Type': 'application/json'
-    },
+    headers,
     body: JSON.stringify(body)
   });
 }
@@ -1074,7 +1103,16 @@ app.get('/api/shikimori-metadata', async (req, res) => {
 
 app.get('/health/xp', (_req, res) => {
   res.set('Cache-Control', 'no-store');
-  if (!getSupabaseServiceRoleKey()) return res.status(503).json({ok: false, xp: 'not_configured'});
+  if (!getSupabaseServiceCredentials()) return res.status(503).json({ok: false, xp: 'not_configured'});
+  try {
+    const project = new URL(process.env.SUPABASE_URL?.trim());
+    if (project.protocol !== 'https:' || project.username || project.password || project.port ||
+        project.pathname !== '/' || project.search || project.hash) {
+      return res.status(503).json({ok: false, xp: 'not_configured'});
+    }
+  } catch {
+    return res.status(503).json({ok: false, xp: 'not_configured'});
+  }
   return res.json({ok: true, xp: 'ready'});
 });
 
