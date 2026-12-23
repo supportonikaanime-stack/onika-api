@@ -17,6 +17,51 @@ const SHIKIMORI_API = 'https://shikimori.io/api';
 const CACHE_TTL_MS = 1000 * 60 * 60 * 6;
 const CATALOG_TTL_MS = CACHE_TTL_MS;
 
+const XP_ANIME_METADATA_TTL_MS = 1000 * 60 * 60 * 6;
+const xpAnimeMetadataCache = new Map();
+
+async function getXPAnimeMetadata(animeId) {
+  const cached = xpAnimeMetadataCache.get(animeId);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+  const response = await fetch(`${SHIKIMORI_API}/animes/${animeId}`, {
+    headers: {Accept: 'application/json', 'User-Agent': 'OnikaAnime/1.0'},
+    redirect: 'error',
+    signal: AbortSignal.timeout(6000)
+  });
+  if (response.status === 404) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error('Shikimori XP metadata unavailable');
+  }
+
+  const payload = await response.json();
+  if (Number(payload?.id) !== animeId) return null;
+
+  const kind = typeof payload.kind === 'string' ? payload.kind.trim().toLowerCase() : '';
+  const status = typeof payload.status === 'string' ? payload.status.trim().toLowerCase() : '';
+  const episodes = Number(payload.episodes);
+  const durationMinutes = Number(payload.duration);
+  const metadata = {
+    id: animeId,
+    kind,
+    status,
+    episodes: Number.isInteger(episodes) && episodes >= 1 && episodes <= 10000 ? episodes : null,
+    durationMinutes: Number.isFinite(durationMinutes) && durationMinutes >= 1 && durationMinutes <= 720
+      ? durationMinutes : null
+  };
+
+  if (xpAnimeMetadataCache.size >= 1000) {
+    const oldest = xpAnimeMetadataCache.keys().next().value;
+    if (oldest !== undefined) xpAnimeMetadataCache.delete(oldest);
+  }
+  xpAnimeMetadataCache.set(animeId, {value: metadata, expiresAt: Date.now() + XP_ANIME_METADATA_TTL_MS});
+  return metadata;
+}
+
 // Keep credentialed operations separate from the public catalog CORS policy.
 const loginPath = '/api/auth/login';
 app.use(loginPath, (req, res, next) => {
@@ -139,6 +184,38 @@ async function sessionUpstream(path, {token, body, method = 'POST', prefer} = {}
       ...(body ? {'Content-Type': 'application/json'} : {}),
       ...(prefer ? {Prefer: prefer} : {}) },
     ...(body ? {body: JSON.stringify(body)} : {})
+  });
+}
+function getSupabaseServiceRoleKey() {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!key || key.length > 8192) return null;
+  try {
+    const parts = key.split('.');
+    if (parts.length !== 3) return null;
+    const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    return claims?.role === 'service_role' ? key : null;
+  } catch {
+    return null;
+  }
+}
+async function supabaseServiceUpstream(path, body) {
+  const project = new URL(process.env.SUPABASE_URL?.trim());
+  const key = getSupabaseServiceRoleKey();
+  if (!key || project.protocol !== 'https:' || project.username || project.password || project.port ||
+      project.pathname !== '/' || project.search || project.hash) {
+    throw new Error('Supabase service role is not configured');
+  }
+  return fetch(new URL(path, project), {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(8000),
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(body)
   });
 }
 // Only these SDK session operations are relayed. No arbitrary upstream URLs.
@@ -364,10 +441,12 @@ app.use(personalPath, (req, res, next) => {
   next();
 });
 const personalSmallJson = express.json({limit: '2kb', inflate: false});
+const personalXPJson = express.json({limit: '8kb', inflate: false});
 const personalProgressJson = express.json({limit: '48kb', inflate: false});
 app.use(personalPath, (req, res, next) => {
-  const parse = /^\/player-progress-save\/?$/i.test(req.path) ? personalProgressJson : personalSmallJson;
-  return parse(req, res, next);
+  if (req.path === '/player-progress-save') return personalProgressJson(req, res, next);
+  if (req.path === '/player-xp-submit') return personalXPJson(req, res, next);
+  return personalSmallJson(req, res, next);
 });
 function personalReadRoute(handler) {
   return async (req, res) => {
@@ -541,6 +620,95 @@ app.post(`${personalPath}/player-progress-save`, personalReadRoute(async (req, r
   const saved = rows.map(personalProgressToClient);
   if (saved.some(row => !row)) throw new Error('Unexpected progress row');
   return res.json({items: saved});
+}));
+
+app.post(`${personalPath}/player-xp-submit`, personalReadRoute(async (req, res, active) => {
+  res.set('Cache-Control', 'no-store');
+  const body = req.body;
+  const pBatch = body?.p_batch;
+  const pAnime = body?.p_anime;
+  const pEpisode = body?.p_ep;
+  const pDuration = body?.p_duration;
+  const pSpans = body?.p_spans;
+  const pSkips = body?.p_skips;
+  const pMilliseconds = body?.p_ms;
+
+  const isInteger = Number.isSafeInteger;
+  const isPairArray = (value, maxLength) => Array.isArray(value) && value.length <= maxLength &&
+    value.every(pair => Array.isArray(pair) && pair.length === 2 &&
+      pair.every(Number.isSafeInteger) && pair[0] >= 0 && pair[1] > pair[0] && pair[1] <= pDuration);
+
+  if (typeof pBatch !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pBatch) ||
+      !isInteger(pAnime) || pAnime <= 0 || pAnime > 999999999999999 ||
+      !isInteger(pEpisode) || pEpisode < 1 || pEpisode > 10000 ||
+      !isInteger(pDuration) || pDuration < 100 || pDuration > 216000 ||
+      !Array.isArray(pSpans) || pSpans.length < 1 || pSpans.length > 64 ||
+      !isPairArray(pSpans, 64) ||
+      !Array.isArray(pSkips) || pSkips.length > 4 || !isPairArray(pSkips, 4) ||
+      !isInteger(pMilliseconds) || pMilliseconds < 0 || pMilliseconds > 120000) {
+    return res.status(400).json({error: 'invalid_playback'});
+  }
+
+  let metadata;
+  try {
+    metadata = await getXPAnimeMetadata(pAnime);
+  } catch (error) {
+    console.warn('XP anime metadata lookup:', error.name);
+    return res.status(503).json({error: 'anime_metadata_unavailable'});
+  }
+  if (!metadata) return res.status(404).json({error: 'anime_not_found'});
+  if (!metadata.episodes || !metadata.durationMinutes || !metadata.kind ||
+      pEpisode > metadata.episodes || (metadata.kind === 'movie' && pEpisode !== 1)) {
+    return res.status(422).json({error: 'episode_not_eligible'});
+  }
+
+  const actualDurationSeconds = pDuration / 10;
+  const expectedDurationSeconds = metadata.durationMinutes * 60;
+  const durationToleranceSeconds = Math.max(90, expectedDurationSeconds * 0.35);
+  if (Math.abs(actualDurationSeconds - expectedDurationSeconds) > durationToleranceSeconds) {
+    return res.status(422).json({error: 'duration_mismatch'});
+  }
+
+  let upstream;
+  try {
+    upstream = await supabaseServiceUpstream('/rest/v1/rpc/oa_xp_submit_server', {
+      p_uid: active.user.id,
+      p_batch: pBatch,
+      p_anime: pAnime,
+      p_ep: pEpisode,
+      p_duration: pDuration,
+      p_spans: pSpans,
+      p_skips: pSkips,
+      p_ms: pMilliseconds,
+      p_film: metadata.kind === 'movie',
+      p_total: metadata.kind !== 'movie' && metadata.status === 'released' ? metadata.episodes : null
+    });
+  } catch (error) {
+    console.error('XP service configuration:', error.message);
+    return res.status(503).json({error: 'xp_service_not_configured'});
+  }
+
+  const result = await upstream.json().catch(() => null);
+  if (!upstream.ok) {
+    console.error('XP database submit failed:', result?.code || upstream.status);
+    if ([401, 403].includes(upstream.status)) {
+      return res.status(503).json({error: 'xp_service_not_configured'});
+    }
+    if (upstream.status === 400 && ['22023', '22003', '22007'].includes(result?.code)) {
+      return res.status(400).json({error: 'invalid_playback'});
+    }
+    return res.status(502).json({error: 'xp_submit_unavailable'});
+  }
+  if (!result || typeof result !== 'object' || !result.state) {
+    return res.status(502).json({error: 'xp_submit_unavailable'});
+  }
+  if (result.rate_limited === true) {
+    const retryMs = Number.isSafeInteger(result.retry_after_ms)
+      ? Math.max(1000, Math.min(30000, result.retry_after_ms)) : 15000;
+    res.set('Retry-After', String(Math.ceil(retryMs / 1000)));
+    return res.status(429).json({error: 'rate_limited', retry_after_ms: retryMs});
+  }
+  return res.json(result);
 }));
 
 app.use(personalPath, (_req, res) => res.status(404).json({error: 'not_found'}));
@@ -902,6 +1070,12 @@ app.get('/api/shikimori-metadata', async (req, res) => {
     console.warn('Shikimori metadata:', error.name);
     return res.status(502).json({error:'shikimori_metadata_unavailable'});
   }
+});
+
+app.get('/health/xp', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!getSupabaseServiceRoleKey()) return res.status(503).json({ok: false, xp: 'not_configured'});
+  return res.json({ok: true, xp: 'ready'});
 });
 
 app.get('/health', (_req, res) => res.json({ ok: true, build: 'session-relay-1' }));
