@@ -1,0 +1,15 @@
+{
+  "name": "onika-hyperdrive-db-check",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check worker.js",
+    "test": "node --test worker.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "dependencies": {
+    "pg": "^8.16.3"
+  }
+}
