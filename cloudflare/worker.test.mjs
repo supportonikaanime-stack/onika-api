@@ -52,7 +52,7 @@ test("Shikimori metadata uses the fixed upstream and filters unexpected IDs", as
   try {
     const response = await worker.fetch(new Request("https://preview.test/api/shikimori-metadata?ids=12,12"));
     assert.equal(response.status, 200);
-    assert.equal(target, "https://shikimori.io/api/graphql");
+    assert.equal(target, "https://shikimori.io/graphql");
     assert.deepEqual(body.variables, { ids: "12", limit: 1 });
     assert.deepEqual(await response.json(), { data: { animes: [{ id: "12", rating: 8 }] } });
     assert.equal(response.headers.get("cache-control"), "public, max-age=300");
