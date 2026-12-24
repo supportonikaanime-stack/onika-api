@@ -685,8 +685,16 @@ function personalProgressToClient(row) {
   if (!row || typeof row !== 'object') return null;
   const clean = personalProgressRow({...row.payload, animeId: row.anime_id, releaseKey: row.release_key,
     ordinal: row.ordinal, updated: row.played_ms, done: row.done});
-  return clean && {...clean.payload, animeId: clean.anime_id, releaseKey: clean.release_key,
-    ordinal: clean.ordinal, updated: clean.played_ms, done: clean.done};
+  if (!clean) return null;
+  // The database keeps its completion flag sticky (done = old.done OR new.done).
+  // During a replay, the payload timestamp/position advances while that flag remains true.
+  // Expose completion only when the latest saved position is still at the episode end.
+  const position = Number(clean.payload.position);
+  const duration = Number(clean.payload.duration);
+  const isComplete = clean.done && Number.isFinite(position) && Number.isFinite(duration) &&
+    duration > 0 && position >= duration - Math.max(1, duration * 0.001);
+  return {...clean.payload, animeId: clean.anime_id, releaseKey: clean.release_key,
+    ordinal: clean.ordinal, updated: clean.played_ms, done: isComplete};
 }
 
 app.post(`${personalPath}/player-progress`, personalReadRoute(async (_req, res, active) => {
