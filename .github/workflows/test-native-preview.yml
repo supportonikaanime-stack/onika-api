@@ -1,0 +1,29 @@
+name: Test native Cloudflare preview
+
+on:
+  push:
+    branches:
+      - cloudflare-native-migration
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/test-native-preview.yml"
+  pull_request:
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/test-native-preview.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  worker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run preview Worker tests
+        run: node --test cloudflare/worker.test.mjs
