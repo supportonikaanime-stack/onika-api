@@ -1,0 +1,35 @@
+name: Deploy isolated Hyperdrive DB check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: feat/hyperdrive-db-check-preview
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: hyperdrive-check/package-lock.json
+      - name: Install dependencies
+        working-directory: ./hyperdrive-check
+        run: npm install
+      - name: Static check and tests
+        working-directory: ./hyperdrive-check
+        run: npm run check && npm test
+      - name: Deploy protected diagnostic Worker
+        working-directory: ./hyperdrive-check
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DB_CHECK_TOKEN: ${{ secrets.DB_CHECK_TOKEN }}
+        run: |
+          printf '%s' "$DB_CHECK_TOKEN" | npx wrangler secret put DB_CHECK_TOKEN
+          npx wrangler deploy
