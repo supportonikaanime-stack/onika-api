@@ -1,0 +1,10 @@
+name = "onika-db-check-preview"
+main = "worker.js"
+compatibility_date = "2026-12-24"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "63636ce0f1c94e4bbad6a3d70875f240"
