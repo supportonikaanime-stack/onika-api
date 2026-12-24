@@ -1,0 +1,60 @@
+name: Diagnose live Onika API chain
+
+on:
+  push:
+    branches:
+      - cloudflare-native-migration
+    paths:
+      - ".github/workflows/diagnose-live-api.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe Edge Worker and origin API
+        run: |
+          node --input-type=module <<'NODE'
+          const origins = [
+            ["edge", "https://onika-api-edge.support-onikaanime.workers.dev"],
+            ["origin", "https://onika-api.relaxdev.ru"]
+          ];
+          const paths = [
+            "/health",
+            "/health/db",
+            "/health/supabase",
+            "/health/media",
+            "/health/player-progress",
+            "/api/aniliberty/search?query=naruto",
+            "/api/catalog?path=%2Fanimes%3Flimit%3D1"
+          ];
+          for (const [name, origin] of origins) {
+            console.log("\n== " + name + " " + origin + " ==");
+            for (const path of paths) {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 10000);
+              try {
+                const response = await fetch(origin + path, {
+                  headers: { Accept: "application/json", Origin: "https://supportonikaanime-stack.github.io" },
+                  signal: controller.signal,
+                  redirect: "manual"
+                });
+                const body = await response.text();
+                let summary = body.slice(0, 500).replace(/\s+/g, " ");
+                console.log(JSON.stringify({
+                  path, status: response.status,
+                  relay: response.headers.get("x-onika-api-relay"),
+                  cache: response.headers.get("x-cache"),
+                  body: summary
+                }));
+              } catch (error) {
+                console.log(JSON.stringify({ path, error: error.name + ": " + error.message }));
+              } finally {
+                clearTimeout(timer);
+              }
+            }
+          }
+          NODE

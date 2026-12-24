@@ -1,0 +1,38 @@
+name: Build Cloudflare API preview
+
+on:
+  push:
+    branches:
+      - cloudflare-native-migration
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/build-cloudflare-preview.yml"
+  pull_request:
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/build-cloudflare-preview.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  worker-bundle:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: cloudflare/package.json
+      - name: Install Worker dependencies
+        run: npm install
+      - name: Check JavaScript syntax
+        run: npm run check
+      - name: Bundle Worker without deploying
+        run: npm run build:check
