@@ -1,0 +1,5 @@
+name = "onika-api-native-preview"
+main = "server.js"
+compatibility_date = "2026-12-24"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
