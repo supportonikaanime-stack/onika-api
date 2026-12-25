@@ -66,6 +66,18 @@ export default {
       // Do not follow redirects to arbitrary hosts. All API endpoints are expected
       // to answer directly; a redirect would make the browser bypass this relay.
       if (upstream.status >= 300 && upstream.status < 400) {
+        const location = upstream.headers.get("location");
+        let redirectTarget = null;
+        try {
+          const parsed = location ? new URL(location, upstreamUrl) : null;
+          if (parsed) redirectTarget = { origin: parsed.origin, pathname: parsed.pathname };
+        } catch {
+          redirectTarget = { invalid: true };
+        }
+        console.warn("Onika API upstream redirect blocked", {
+          status: upstream.status,
+          target: redirectTarget
+        });
         await upstream.body?.cancel();
         return jsonError(502, "upstream_redirect_disallowed");
       }
