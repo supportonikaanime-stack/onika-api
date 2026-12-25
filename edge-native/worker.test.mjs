@@ -108,3 +108,19 @@ test("episode metadata uses the fixed AniLiberty episode endpoint and is not cac
   assert.equal(new URL(target).pathname, "/api/v1/anime/releases/episodes/a159552a-9fa7-4737-867b-d22cf7115602");
   assert.equal(response.headers.get("cache-control"), "no-store");
 });
+
+test("AniLiberty release detail uses the versioned API path", async (t) => {
+  const originalFetch = globalThis.fetch;
+  globalThis.caches = { default: fakeCache() };
+  let target;
+  globalThis.fetch = async (url) => {
+    target = String(url);
+    return Response.json({ id: 7, alias: "frieren", episodes: [] });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; delete globalThis.caches; });
+  const response = await worker.fetch(new Request("https://api.example/api/aniliberty/release/frieren"), {}, context());
+  assert.equal(response.status, 200);
+  assert.equal(new URL(target).origin, "https://aniliberty.top");
+  assert.equal(new URL(target).pathname, "/api/v1/anime/releases/frieren");
+  assert.equal(response.headers.get("cache-control"), "no-store");
+});
