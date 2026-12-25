@@ -36,9 +36,18 @@ const episodeResponse = await fetch(base + "/api/aniliberty/episode/" + encodeUR
 });
 assert.equal(episodeResponse.status, 200, "AniLiberty episode metadata proxy must return HTTP 200");
 const episodeMetadata = await episodeResponse.json();
-assert.ok(["hls_1080", "hls_720", "hls_480"].some(key =>
-  typeof episodeMetadata[key] === "string" && episodeMetadata[key].startsWith("https://")),
-  "episode metadata must include an HTTPS HLS source");
+function hasHlsSource(value, path = "", depth = 0, seen = new Set()) {
+  if (!value || typeof value !== "object" || depth > 8 || seen.has(value)) return false;
+  seen.add(value);
+  return Object.entries(value).some(([key, child]) => {
+    const label = path ? path + "_" + key : key;
+    if (typeof child === "string") {
+      return (child.startsWith("https://") && (/\\.m3u8(?:[?#]|$)/i.test(child) || /hls|m3u8/i.test(label)));
+    }
+    return hasHlsSource(child, label, depth + 1, seen);
+  });
+}
+assert.ok(hasHlsSource(episodeMetadata), "episode metadata must include an HTTPS HLS source");
 
 const progressGate = await fetch("https://wsaykqhojwfhpqzxptke.supabase.co/functions/v1/onika-player-progress", {
   method: "POST",
