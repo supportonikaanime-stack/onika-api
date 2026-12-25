@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+
+const base = "https://onika-public-api.support-onikaanime.workers.dev";
+const health = await fetch(base + "/health", { signal: AbortSignal.timeout(10000) });
+assert.equal(health.status, 200, "public Worker health must be reachable");
+const healthData = await health.json();
+assert.equal(healthData.service, "onika-public-api");
+
+const catalog = await fetch(base + "/api/animes?page=1&limit=1&order=popularity&censored=true", {
+  headers: { Accept: "application/json" },
+  signal: AbortSignal.timeout(15000)
+});
+assert.equal(catalog.status, 200, "Shikimori catalog proxy must return HTTP 200");
+const items = await catalog.json();
+assert.ok(Array.isArray(items), "catalog response must be an array");
+console.log("Public API smoke test passed:", { build: healthData.build, catalogItems: items.length });
