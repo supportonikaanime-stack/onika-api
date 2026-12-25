@@ -12,6 +12,7 @@ function fakeCache() {
 }
 
 function context() { return { waitUntil(promise) { promise.catch(() => {}); } }; }
+function cacheControlFromStored(cache) { return [...cache.values.values()][0]?.headers.get("cache-control") || ""; }
 
 test("health and unsupported paths are explicit", async () => {
   const health = await worker.fetch(new Request("https://api.example/health"), {}, context());
@@ -36,6 +37,8 @@ test("catalog requests use the fixed Shikimori origin and preserve filters", asy
   assert.equal(new URL(target).pathname, "/api/animes");
   assert.equal(new URL(target).searchParams.get("page"), "2");
   assert.equal(response.headers.get("x-onika-cache"), "MISS");
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(cacheControlFromStored(cache), "public, max-age=604800");
 });
 
 test("a valid empty result is returned and cached, not replaced by stale data", async (t) => {
