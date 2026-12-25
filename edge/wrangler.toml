@@ -6,3 +6,11 @@ preview_urls = false
 
 [vars]
 API_ORIGIN = "https://onika-api.relaxdev.ru"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+head_sampling_rate = 1
