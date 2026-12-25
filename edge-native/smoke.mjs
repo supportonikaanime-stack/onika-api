@@ -28,12 +28,17 @@ const releaseResponse = await fetch(base + "/api/aniliberty/release/" + encodeUR
 assert.equal(releaseResponse.status, 200, "AniLiberty release detail proxy must return HTTP 200");
 const releaseDetail = await releaseResponse.json();
 assert.ok(Array.isArray(releaseDetail.episodes), "release detail must include an episode list");
-if (releaseDetail.episodes[0]?.id) {
-  const episodeResponse = await fetch(base + "/api/aniliberty/episode/" + encodeURIComponent(String(releaseDetail.episodes[0].id)), {
-    headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15000)
-  });
-  assert.equal(episodeResponse.status, 200, "AniLiberty episode metadata proxy must return HTTP 200");
-}
+const firstEpisodeId = releaseDetail.episodes[0]?.id;
+assert.ok(typeof firstEpisodeId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(firstEpisodeId),
+  "AniLiberty release must include a UUID episode id");
+const episodeResponse = await fetch(base + "/api/aniliberty/episode/" + encodeURIComponent(firstEpisodeId), {
+  headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15000)
+});
+assert.equal(episodeResponse.status, 200, "AniLiberty episode metadata proxy must return HTTP 200");
+const episodeMetadata = await episodeResponse.json();
+assert.ok(["hls_1080", "hls_720", "hls_480"].some(key =>
+  typeof episodeMetadata[key] === "string" && episodeMetadata[key].startsWith("https://")),
+  "episode metadata must include an HTTPS HLS source");
 
 const progressGate = await fetch("https://wsaykqhojwfhpqzxptke.supabase.co/functions/v1/onika-player-progress", {
   method: "POST",
@@ -45,4 +50,4 @@ const progressGate = await fetch("https://wsaykqhojwfhpqzxptke.supabase.co/funct
   signal: AbortSignal.timeout(10000)
 });
 assert.equal(progressGate.status, 401, "player progress endpoint must reject requests without a JWT");
-console.log("Public API smoke test passed:", { build: healthData.build, catalogItems: items.length, releaseItems: releaseItems.length, episodes: releaseDetail.episodes.length, progressAuthGate: progressGate.status });
+console.log("Public API smoke test passed:", { build: healthData.build, catalogItems: items.length, releaseItems: releaseItems.length, episodes: releaseDetail.episodes.length, episodeMetadata: episodeResponse.status, progressAuthGate: progressGate.status });
