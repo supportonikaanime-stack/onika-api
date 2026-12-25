@@ -118,7 +118,7 @@ async function handle(request, env, ctx) {
     }
     const ids = [...new Set(raw.split(","))];
     const query = "query ($ids: String!, $limit: Int!) { animes(ids: $ids, limit: $limit) { id rating genres { id name russian } poster { mainUrl originalUrl previewUrl } } }";
-    const target = new URL("/graphql", SHIKIMORI_API);
+    const target = new URL("graphql", SHIKIMORI_API + "/");
     try {
       const response = await fetch(target, {
         method: "POST",
@@ -146,14 +146,14 @@ async function handle(request, env, ctx) {
   if (incoming.pathname === "/api/aniliberty/search") {
     const query = incoming.searchParams.get("query");
     if (!query || !query.trim() || query.length > 256) return json({ error: "invalid_query" }, 400);
-    const target = new URL("/app/search/releases", ANILIBERTY_API);
+    const target = new URL("app/search/releases", ANILIBERTY_API + "/");
     target.searchParams.set("query", query.trim());
     return cachedJson(request, incoming, target, ctx, 60, "aniliberty_unavailable");
   }
 
   const release = /^\/api\/aniliberty\/release\/([A-Za-z0-9_-]{1,128})$/.exec(incoming.pathname);
   if (release) {
-    const target = new URL("/anime/releases/" + encodeURIComponent(release[1]), ANILIBERTY_API);
+    const target = new URL("anime/releases/" + encodeURIComponent(release[1]), ANILIBERTY_API + "/");
     try {
       const response = await fetch(target, {
         headers: { Accept: "application/json" },
