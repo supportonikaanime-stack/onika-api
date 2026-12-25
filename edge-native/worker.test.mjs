@@ -24,7 +24,8 @@ test("health and unsupported paths are explicit", async () => {
 
 test("catalog requests use the fixed Shikimori origin and preserve filters", async (t) => {
   const originalFetch = globalThis.fetch;
-  globalThis.caches = { default: fakeCache() };
+  const cache = fakeCache();
+  globalThis.caches = { default: cache };
   let target;
   globalThis.fetch = async (url) => {
     target = String(url);
