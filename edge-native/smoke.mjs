@@ -20,6 +20,21 @@ const releases = await fetch(base + "/api/aniliberty/search?query=naruto", {
 assert.equal(releases.status, 200, "AniLiberty search proxy must return HTTP 200");
 const releaseItems = await releases.json();
 assert.ok(Array.isArray(releaseItems), "AniLiberty search response must be an array");
+const releaseKey = releaseItems[0]?.alias || releaseItems[0]?.id;
+assert.ok(releaseKey, "AniLiberty search results must include a release identifier");
+const releaseResponse = await fetch(base + "/api/aniliberty/release/" + encodeURIComponent(String(releaseKey)), {
+  headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15000)
+});
+assert.equal(releaseResponse.status, 200, "AniLiberty release detail proxy must return HTTP 200");
+const releaseDetail = await releaseResponse.json();
+assert.ok(Array.isArray(releaseDetail.episodes), "release detail must include an episode list");
+if (releaseDetail.episodes[0]?.id) {
+  const episodeResponse = await fetch(base + "/api/aniliberty/episode/" + encodeURIComponent(String(releaseDetail.episodes[0].id)), {
+    headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15000)
+  });
+  assert.equal(episodeResponse.status, 200, "AniLiberty episode metadata proxy must return HTTP 200");
+}
+
 const progressGate = await fetch("https://wsaykqhojwfhpqzxptke.supabase.co/functions/v1/onika-player-progress", {
   method: "POST",
   headers: {
@@ -30,4 +45,4 @@ const progressGate = await fetch("https://wsaykqhojwfhpqzxptke.supabase.co/funct
   signal: AbortSignal.timeout(10000)
 });
 assert.equal(progressGate.status, 401, "player progress endpoint must reject requests without a JWT");
-console.log("Public API smoke test passed:", { build: healthData.build, catalogItems: items.length, releaseItems: releaseItems.length, progressAuthGate: progressGate.status });
+console.log("Public API smoke test passed:", { build: healthData.build, catalogItems: items.length, releaseItems: releaseItems.length, episodes: releaseDetail.episodes.length, progressAuthGate: progressGate.status });
