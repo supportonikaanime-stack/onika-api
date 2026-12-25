@@ -2,6 +2,11 @@ name: Deploy Onika API edge relay
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'edge/**'
+      - '.github/workflows/deploy-api-edge.yml'
 
 permissions:
   contents: read
