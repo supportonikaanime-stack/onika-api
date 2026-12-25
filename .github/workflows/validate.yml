@@ -22,3 +22,4 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check server.js
+          node --test edge-native/worker.test.mjs
