@@ -57,15 +57,18 @@ async function cachedJson(request, incoming, target, ctx, ttlSeconds, unavailabl
       return json({ error: unavailableCode }, 502);
     }
 
-    const headers = new Headers(upstream.headers);
-    headers.delete("set-cookie");
-    headers.set("cache-control", `public, max-age=${ttlSeconds}`);
-    headers.set("x-onika-cache", "MISS");
-    headers.set("x-content-type-options", "nosniff");
-    headers.set("access-control-allow-origin", "*");
-    const response = new Response(upstream.body, { status: 200, headers });
-    try { ctx.waitUntil(caches.default.put(key, response.clone())); } catch { /* Best-effort cache write. */ }
-    return response;
+    const body = await upstream.arrayBuffer();
+    const storedHeaders = new Headers(upstream.headers);
+    storedHeaders.delete("set-cookie");
+    storedHeaders.set("cache-control", `public, max-age=${Math.max(ttlSeconds, 604800)}`);
+    storedHeaders.set("x-content-type-options", "nosniff");
+    storedHeaders.set("access-control-allow-origin", "*");
+    const stored = new Response(body.slice(0), { status: 200, headers: storedHeaders });
+    try { ctx.waitUntil(caches.default.put(key, stored.clone())); } catch { /* Best-effort cache write. */ }
+    const clientHeaders = new Headers(storedHeaders);
+    clientHeaders.set("cache-control", "no-store");
+    clientHeaders.set("x-onika-cache", "MISS");
+    return new Response(body, { status: 200, headers: clientHeaders });
   } catch {
     if (stale) {
       const headers = new Headers(stale.headers);
