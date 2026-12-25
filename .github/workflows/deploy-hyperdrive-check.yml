@@ -45,3 +45,24 @@ jobs:
         run: |
           printf '%s' "$DB_CHECK_TOKEN" | npx wrangler secret put DB_CHECK_TOKEN
           npx wrangler deploy
+      - name: Verify live PostgreSQL connectivity
+        env:
+          DB_CHECK_TOKEN: ${{ secrets.DB_CHECK_TOKEN }}
+        run: |
+          response="$(curl --fail-with-body --silent --show-error --max-time 15 \
+            -H "Authorization: Bearer ${DB_CHECK_TOKEN}" \
+            https://onika-db-check-preview.support-onikaanime.workers.dev/db-check)"
+          printf '%s' "$response" | node --input-type=commonjs -e '
+            let input = "";
+            process.stdin.setEncoding("utf8");
+            process.stdin.on("data", chunk => input += chunk);
+            process.stdin.on("end", () => {
+              let result;
+              try { result = JSON.parse(input); } catch { console.error("Database check returned invalid JSON"); process.exit(1); }
+              if (result.success !== true || result.database !== "reachable" || result.query !== "SELECT 1") {
+                console.error("Database connectivity check failed");
+                process.exit(1);
+              }
+              console.log("Hyperdrive PostgreSQL connectivity verified:", { database: result.database, query: result.query });
+            });
+          '
