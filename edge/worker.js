@@ -65,7 +65,8 @@ export default {
 
       // Do not follow redirects to arbitrary hosts. All API endpoints are expected
       // to answer directly; a redirect would make the browser bypass this relay.
-      if (upstream.status >= 300 && upstream.status < 400) {
+      // 304 is cache revalidation, not a redirect, and must pass through.
+      if (upstream.status >= 300 && upstream.status < 400 && upstream.status !== 304) {
         const location = upstream.headers.get("location");
         let redirectTarget = null;
         try {
