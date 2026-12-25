@@ -23,3 +23,5 @@ jobs:
         run: |
           node --check server.js
           node --test edge-native/worker.test.mjs
+      - name: Smoke test deployed public API
+        run: node edge-native/smoke.mjs
