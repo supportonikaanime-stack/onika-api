@@ -1,0 +1,4 @@
+project_id = "wsaykqhojwfhpqzxptke"
+
+[functions.onika-player-progress]
+verify_jwt = true
