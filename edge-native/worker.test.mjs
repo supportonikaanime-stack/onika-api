@@ -86,7 +86,7 @@ test("AniLiberty search is proxied to a fixed API host", async (t) => {
   const response = await worker.fetch(new Request("https://api.example/api/aniliberty/search?query=naruto"), {}, context());
   assert.equal(response.status, 200);
   assert.equal(new URL(target).origin, "https://aniliberty.top");
-  assert.equal(new URL(target).pathname, "/app/search/releases");
+  assert.equal(new URL(target).pathname, "/api/v1/app/search/releases");
 });
 
 test("episode metadata uses the fixed AniLiberty episode endpoint and is not cached", async (t) => {
