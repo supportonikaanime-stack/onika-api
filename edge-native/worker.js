@@ -151,6 +151,39 @@ async function handle(request, env, ctx) {
     return cachedJson(request, incoming, target, ctx, 60, "aniliberty_unavailable");
   }
 
+
+  const episodePrefix = "/api/aniliberty/episode/";
+  if (incoming.pathname.startsWith(episodePrefix)) {
+    const episodeId = incoming.pathname.slice(episodePrefix.length);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(episodeId)) {
+      return json({ error: "invalid_episode" }, 400);
+    }
+    const target = new URL("anime/releases/episodes/" + encodeURIComponent(episodeId), ANILIBERTY_API + "/");
+    try {
+      const response = await fetch(target, {
+        headers: { Accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(6000)
+      });
+      if (response.status === 404) return json({ error: "episode_not_found" }, 404);
+      if (!response.ok) {
+        await response.body?.cancel();
+        return json({ error: "aniliberty_unavailable" }, 502);
+      }
+      return new Response(response.body, {
+        status: 200,
+        headers: {
+          "content-type": response.headers.get("content-type") || "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "access-control-allow-origin": "*"
+        }
+      });
+    } catch {
+      return json({ error: "aniliberty_unavailable" }, 502);
+    }
+  }
+
   const release = /^\/api\/aniliberty\/release\/([A-Za-z0-9_-]{1,128})$/.exec(incoming.pathname);
   if (release) {
     const target = new URL("anime/releases/" + encodeURIComponent(release[1]), ANILIBERTY_API + "/");
