@@ -42,7 +42,7 @@ function hasHlsSource(value, path = "", depth = 0, seen = new Set()) {
   return Object.entries(value).some(([key, child]) => {
     const label = path ? path + "_" + key : key;
     if (typeof child === "string") {
-      return (child.startsWith("https://") && (/\\.m3u8(?:[?#]|$)/i.test(child) || /hls|m3u8/i.test(label)));
+      return (child.startsWith("https://") && (/\.m3u8(?:[?#]|$)/i.test(child) || /hls|m3u8/i.test(label)));
     }
     return hasHlsSource(child, label, depth + 1, seen);
   });
