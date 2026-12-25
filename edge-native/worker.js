@@ -60,6 +60,8 @@ async function cachedJson(request, incoming, target, ctx, ttlSeconds, unavailabl
     const body = await upstream.arrayBuffer();
     const storedHeaders = new Headers(upstream.headers);
     storedHeaders.delete("set-cookie");
+    storedHeaders.delete("content-encoding");
+    storedHeaders.delete("content-length");
     storedHeaders.set("cache-control", `public, max-age=${Math.max(ttlSeconds, 604800)}`);
     storedHeaders.set("x-content-type-options", "nosniff");
     storedHeaders.set("access-control-allow-origin", "*");
