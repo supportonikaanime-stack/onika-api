@@ -88,7 +88,7 @@ test("uses the last successful exact calendar response after a transient failure
  t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
  const r=await worker.fetch(new Request("https://edge.example/api/calendar"),env,ctx),body=await r.json();
  assert.equal(r.status,200);assert.equal(body.cache,"STALE");assert.equal(body.items[0].anime.id,456);
- assert.ok(keyUrl.includes("/__onika_home_cache/calendar?censored=true"));
+ assert.ok(keyUrl.includes("/__onika_home_cache/api/calendar?censored=true"));
 });
 test("returns a clear error when the calendar is unavailable and no cache exists",async t=>{
  const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;
