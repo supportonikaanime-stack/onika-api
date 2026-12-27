@@ -50,7 +50,7 @@ async function kinopoiskSearch(request,env,ctx){
  if(!env.KINOPOISK_API_KEY)return jsonError(503,"kinopoisk_not_configured");
  const incoming=new URL(request.url),title=(incoming.searchParams.get("title")||"").trim(),year=(incoming.searchParams.get("year")||"").trim();
  if(title.length<2||title.length>120)return jsonError(400,"invalid_title");
- if(year&&!/^\\d{4}$/.test(year))return jsonError(400,"invalid_year");
+ if(year&&!/^\d{4}$/.test(year))return jsonError(400,"invalid_year");
  const key=kinopoiskCacheKey(title,year,request);
  try{const cached=await caches.default.match(key);if(cached)return cached;}catch{}
  const target=new URL(KINOPOISK_API);target.searchParams.set("query",title);target.searchParams.set("page","1");target.searchParams.set("limit","10");
