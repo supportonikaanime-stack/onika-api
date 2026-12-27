@@ -22,6 +22,9 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check server.js
+          node --check edge/worker.js
+          node --test edge/worker.test.mjs
+          node --check edge-native/worker.js
           node --test edge-native/worker.test.mjs
       - name: Smoke test deployed public API
         run: node edge-native/smoke.mjs
