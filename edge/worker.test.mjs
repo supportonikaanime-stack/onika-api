@@ -46,3 +46,55 @@ test("rejects invalid Kinopoisk search input without calling upstream",async t=>
  const r=await worker.fetch(new Request("https://edge.example/api/kinopoisk/search?title=x"),{...env,KINOPOISK_API_KEY:"test-secret"},ctx);
  assert.equal(r.status,400);assert.equal(called,false);
 });
+
+test("serves a censored Shikimori episode calendar",async t=>{
+ const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;let requested;
+ globalThis.caches={default:{async match(){return null;},async put(){}}};
+ globalThis.fetch=async url=>{
+  requested=new URL(url);
+  return Response.json([
+   {next_episode:8,next_episode_at:"2026-12-28T15:00:00+03:00",duration:24,anime:{id:123,name:"Calendar title",russian:"Календарное аниме",kind:"tv",rating:"pg_13",genres:[{id:1,name:"Action"}],image:{original:"/poster.jpg"}}},
+   {next_episode:2,next_episode_at:"2026-12-28T16:00:00+03:00",anime:{id:124,kind:"tv",rating:"rx",genres:[]}},
+   {next_episode:3,next_episode_at:"2026-12-28T17:00:00+03:00",anime:{id:125,kind:"manga",rating:"pg_13",genres:[]}},
+   {next_episode:4,next_episode_at:"2026-12-28T18:00:00+03:00",anime:{id:126,kind:"tv",rating:"pg_13",genres:[{id:12,name:"Hentai"}]}}
+  ]);
+ };
+ t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
+ const r=await worker.fetch(new Request("https://edge.example/api/calendar",{headers:{Origin:"https://supportonikaanime-stack.github.io"}}),env,ctx);
+ const body=await r.json();
+ assert.equal(r.status,200);
+ assert.equal(r.headers.get("x-onika-calendar-api"),"1");
+ assert.equal(r.headers.get("access-control-allow-origin"),"https://supportonikaanime-stack.github.io");
+ assert.equal(requested.origin,"https://shikimori.io");
+ assert.equal(requested.pathname,"/api/calendar");
+ assert.equal(requested.searchParams.get("censored"),"true");
+ assert.equal(body.items.length,1);
+ assert.equal(body.items[0].anime.id,123);
+ assert.equal(body.cache,"MISS");
+});
+test("keeps a valid empty calendar empty",async t=>{
+ const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;let writes=0;
+ globalThis.caches={default:{async match(){return Response.json([{anime:{id:999,kind:"tv"}}]);},async put(){writes++;}}};
+ globalThis.fetch=async()=>Response.json([]);
+ t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
+ const r=await worker.fetch(new Request("https://edge.example/api/calendar"),env,ctx),body=await r.json();
+ assert.equal(r.status,200);assert.deepEqual(body.items,[]);assert.equal(body.cache,"MISS");assert.equal(writes,1);
+});
+test("uses the last successful exact calendar response after a transient failure",async t=>{
+ const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;let keyUrl="";
+ const cached=[{next_episode:5,next_episode_at:"2026-12-29T12:00:00Z",anime:{id:456,kind:"tv",rating:"pg_13",genres:[]}}];
+ globalThis.caches={default:{async match(req){keyUrl=req.url;return Response.json(cached);},async put(){}}};
+ globalThis.fetch=async()=>new Response("unavailable",{status:503});
+ t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
+ const r=await worker.fetch(new Request("https://edge.example/api/calendar"),env,ctx),body=await r.json();
+ assert.equal(r.status,200);assert.equal(body.cache,"STALE");assert.equal(body.items[0].anime.id,456);
+ assert.ok(keyUrl.includes("/__onika_home_cache/calendar?censored=true"));
+});
+test("returns a clear error when the calendar is unavailable and no cache exists",async t=>{
+ const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;
+ globalThis.caches={default:{async match(){return null;},async put(){}}};
+ globalThis.fetch=async()=>new Response("unavailable",{status:503});
+ t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
+ const r=await worker.fetch(new Request("https://edge.example/api/calendar"),env,ctx);
+ assert.equal(r.status,502);assert.deepEqual(await r.json(),{error:"calendar_unavailable"});
+});
