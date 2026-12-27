@@ -95,7 +95,8 @@ export default{async fetch(request,env,ctx){
   return new Response(null,{status:204,headers:{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"GET, HEAD, POST, OPTIONS","Access-Control-Allow-Headers":"Accept, Authorization, Content-Type","Access-Control-Max-Age":"86400","Cache-Control":"no-store","Vary":"Origin, Access-Control-Request-Method, Access-Control-Request-Headers"}});
  }
  if(!ALLOWED_METHODS.has(method))return withCors(jsonError(405,"method_not_allowed"),request);
- if(incoming.pathname==="/api/home"){const r=await homeApi(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}\n if(incoming.pathname==="/api/kinopoisk/search"){const r=await kinopoiskSearch(request,env,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
+ if(incoming.pathname==="/api/home"){const r=await homeApi(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}
+ if(incoming.pathname==="/api/kinopoisk/search"){const r=await kinopoiskSearch(request,env,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
  const origin=configuredOrigin(env.API_ORIGIN);if(!origin)return withCors(jsonError(503,"edge_origin_not_configured"),request);
  const target=new URL(incoming.pathname+incoming.search,origin);if(target.origin!==origin.origin)return withCors(jsonError(400,"invalid_upstream"),request);
  try{
