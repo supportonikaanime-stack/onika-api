@@ -39,6 +39,38 @@ function homeJson(data,status,request,extra={}){
  if(origin&&ALLOWED_ORIGINS.has(origin)){h.set("Access-Control-Allow-Origin",origin);h.set("Access-Control-Allow-Methods","GET, HEAD, OPTIONS");h.set("Access-Control-Allow-Headers","Accept, Content-Type");h.append("Vary","Origin");}
  return new Response(JSON.stringify(data),{status,headers:h});
 }
+
+const KINOPOISK_API="https://api.kinopoisk.dev/v1.4/movie/search";
+function kinopoiskCacheKey(title,year,request){
+ const u=new URL("/__onika_kp_cache",request.url);u.searchParams.set("title",title);if(year)u.searchParams.set("year",year);
+ return new Request(u.toString(),{method:"GET"});
+}
+async function kinopoiskSearch(request,env,ctx){
+ if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
+ if(!env.KINOPOISK_API_KEY)return jsonError(503,"kinopoisk_not_configured");
+ const incoming=new URL(request.url),title=(incoming.searchParams.get("title")||"").trim(),year=(incoming.searchParams.get("year")||"").trim();
+ if(title.length<2||title.length>120)return jsonError(400,"invalid_title");
+ if(year&&!/^\\d{4}$/.test(year))return jsonError(400,"invalid_year");
+ const key=kinopoiskCacheKey(title,year,request);
+ try{const cached=await caches.default.match(key);if(cached)return cached;}catch{}
+ const target=new URL(KINOPOISK_API);target.searchParams.set("query",title);target.searchParams.set("page","1");target.searchParams.set("limit","10");
+ let upstream;
+ try{upstream=await fetch(target,{headers:{Accept:"application/json","X-API-KEY":env.KINOPOISK_API_KEY},redirect:"error",signal:AbortSignal.timeout(8000)});}
+ catch{return jsonError(502,"kinopoisk_unavailable");}
+ if(!upstream.ok){const status=upstream.status;await upstream.body?.cancel();return jsonError(status===401||status===403?502:status===429?429:502,"kinopoisk_upstream_error");}
+ let payload;try{payload=await upstream.json();}catch{return jsonError(502,"kinopoisk_invalid_response");}
+ const docs=Array.isArray(payload?.docs)?payload.docs:[];
+ const results=docs.slice(0,10).map(item=>({
+  id:Number(item?.id),name:item?.name||"",alternativeName:item?.alternativeName||"",enName:item?.enName||"",
+  year:item?.year??null,type:item?.type||"",typeNumber:item?.typeNumber??null,
+  rating:item?.rating?.kp??null
+ })).filter(item=>Number.isSafeInteger(item.id)&&item.id>0);
+ const body={results, total:Number(payload?.total)||results.length};
+ const response=new Response(JSON.stringify(body),{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"public, max-age=86400","x-content-type-options":"nosniff"}});
+ try{ctx.waitUntil(caches.default.put(key,response.clone()));}catch{}
+ return response;
+}
+
 async function homeApi(request,ctx){
  if(request.method!=="GET"&&request.method!=="HEAD")return homeJson({error:"method_not_allowed"},405,request,{allow:"GET, HEAD, OPTIONS"});
  const targets={
@@ -63,7 +95,7 @@ export default{async fetch(request,env,ctx){
   return new Response(null,{status:204,headers:{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"GET, HEAD, POST, OPTIONS","Access-Control-Allow-Headers":"Accept, Authorization, Content-Type","Access-Control-Max-Age":"86400","Cache-Control":"no-store","Vary":"Origin, Access-Control-Request-Method, Access-Control-Request-Headers"}});
  }
  if(!ALLOWED_METHODS.has(method))return withCors(jsonError(405,"method_not_allowed"),request);
- if(incoming.pathname==="/api/home"){const r=await homeApi(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}
+ if(incoming.pathname==="/api/home"){const r=await homeApi(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}\n if(incoming.pathname==="/api/kinopoisk/search"){const r=await kinopoiskSearch(request,env,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
  const origin=configuredOrigin(env.API_ORIGIN);if(!origin)return withCors(jsonError(503,"edge_origin_not_configured"),request);
  const target=new URL(incoming.pathname+incoming.search,origin);if(target.origin!==origin.origin)return withCors(jsonError(400,"invalid_upstream"),request);
  try{
