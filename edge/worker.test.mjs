@@ -35,7 +35,7 @@ test("rejects invalid upstream configuration",async()=>{const r=await worker.fet
 test("searches Kinopoisk through the secret and caches normalized results",async t=>{
  const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;let requested;
  globalThis.caches={default:{async match(){return null;},async put(){}}};
- globalThis.fetch=async(url,init)=>{requested={url:String(url),key:init.headers.get("X-API-KEY")};return Response.json({total:1,docs:[{id:12345,name:"Класс убийц",alternativeName:"Ansatsu Kyoshitsu",year:2015,type:"anime",isSeries:true,rating:{kp:7.4}}]});};
+ globalThis.fetch=async(url,init)=>{requested={url:String(url),key:new Headers(init.headers).get("X-API-KEY")};return Response.json({total:1,docs:[{id:12345,name:"Класс убийц",alternativeName:"Ansatsu Kyoshitsu",year:2015,type:"anime",isSeries:true,rating:{kp:7.4}}]});};
  t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
  const r=await worker.fetch(new Request("https://edge.example/api/kinopoisk/search?title=%D0%9A%D0%BB%D0%B0%D1%81%D1%81%20%D1%83%D0%B1%D0%B8%D0%B9%D1%86&year=2015",{headers:{Origin:"https://supportonikaanime-stack.github.io"}}),{...env,KINOPOISK_API_KEY:"test-secret"},ctx);
  const body=await r.json();assert.equal(r.status,200);assert.equal(r.headers.get("access-control-allow-origin"),"https://supportonikaanime-stack.github.io");
