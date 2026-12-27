@@ -171,13 +171,99 @@ async function anilistCalendar(request,ctx){
  }
 }
 
+function oaTimezone(value){
+ const tz=String(value||"UTC").slice(0,64);
+ try{new Intl.DateTimeFormat("en-US",{timeZone:tz}).format(new Date());return tz;}catch{return "UTC";}
+}
+function oaZonedParts(date,timeZone){
+ const parts=new Intl.DateTimeFormat("en-US",{timeZone,year:"numeric",month:"2-digit",day:"2-digit",weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(date);
+ return Object.fromEntries(parts.filter(p=>p.type!=="literal").map(p=>[p.type,p.value]));
+}
+function oaLocalDateTimeToUtc(year,month,day,hour,minute,timeZone){
+ const target=Date.UTC(year,month-1,day,hour,minute,0);
+ let guess=target;
+ for(let i=0;i<3;i++){
+  const p=oaZonedParts(new Date(guess),timeZone);
+  const observed=Date.UTC(Number(p.year),Number(p.month)-1,Number(p.day),Number(p.hour),Number(p.minute),0);
+  guess+=target-observed;
+ }
+ return new Date(guess);
+}
+async function tenraiCalendar(request,ctx){
+ const timezone=oaTimezone(new URL(request.url).searchParams.get("timezone"));
+ const key=new Request(new URL("/__onika_tenrai_schedule?timezone="+encodeURIComponent(timezone),request.url),{method:"GET"});
+ let stale=null;try{stale=await caches.default.match(key);}catch{}
+ const staleItems=async()=>{if(!stale)return null;try{const body=await stale.clone().json();return Array.isArray(body?.items)?body.items:null;}catch{return null;}};
+ const url=new URL("https://api.tenrai.org/v1/schedules");
+ url.searchParams.set("time_zone",timezone);
+ url.searchParams.set("sfw-strict","true");
+ url.searchParams.set("status","airing");
+ url.searchParams.set("type","tv,ona,ova,special");
+ url.searchParams.set("limit","100");
+ try{
+  const response=await fetch(url.toString(),{headers:{Accept:"application/json","User-Agent":"OnikaAnime/1.0 (OnikaAnime schedule)"},signal:AbortSignal.timeout(10000)});
+  if(!response.ok){
+   const status=response.status;await response.body?.cancel();
+   if(TRANSIENT.has(status)){const cached=await staleItems();if(cached)return{items:cached,cache:"STALE"};}
+   throw new Error("Tenrai HTTP "+status);
+  }
+  const payload=await response.json(),rows=payload?.data;
+  if(!Array.isArray(rows))throw new Error("Tenrai returned an invalid schedule");
+  const now=new Date(),today=oaZonedParts(now,timezone);
+  const dayIndex={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};
+  const items=rows.map(anime=>{
+   const broadcast=anime?.broadcast||{};
+   const day=dayIndex[String(broadcast.day||"").slice(0,3)];
+   const match=String(broadcast.time||"").match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+   const malId=Number(anime?.mal_id);
+   if(!Number.isSafeInteger(malId)||malId<=0||day===undefined||!match)return null;
+   let delta=(day-dayIndex[today.weekday]+7)%7;
+   let date=new Date(Date.UTC(Number(today.year),Number(today.month)-1,Number(today.day)+delta));
+   let airingAt=oaLocalDateTimeToUtc(date.getUTCFullYear(),date.getUTCMonth()+1,date.getUTCDate(),Number(match[1]),Number(match[2]),timezone);
+   if(airingAt.getTime()<=now.getTime()){
+    date=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate()+7));
+    airingAt=oaLocalDateTimeToUtc(date.getUTCFullYear(),date.getUTCMonth()+1,date.getUTCDate(),Number(match[1]),Number(match[2]),timezone);
+   }
+   if(airingAt.getTime()>now.getTime()+8*86400000)return null;
+   const title=anime.title_english||anime.title||anime.title_japanese||"";
+   if(!title)return null;
+   const type=String(anime.type||"TV").toLowerCase();
+   const genres=Array.isArray(anime.genres)?anime.genres:[];
+   if(genres.some(g=>Number(g?.mal_id)===12||String(g?.name||"").toLowerCase()==="hentai"))return null;
+   const image=anime.images?.webp?.large_image_url||anime.images?.jpg?.large_image_url||anime.images?.jpg?.image_url||"";
+   return {
+    next_episode:null,
+    next_episode_at:airingAt.toISOString(),
+    anime:{
+     id:"tenrai_"+malId,tenrai_id:malId,mal_id:malId,kind:type,
+     name:title,russian:title,rating:String(anime.rating||"").toLowerCase().includes("hentai")?"rx":"pg_13",
+     genres:genres.map(g=>({id:g.mal_id,name:g.name})),
+     image:{original:image}
+    }
+   };
+  }).filter(Boolean).sort((a,b)=>Date.parse(a.next_episode_at)-Date.parse(b.next_episode_at));
+  const stored=new Response(JSON.stringify({items}),{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"public, max-age=300","x-content-type-options":"nosniff"}});
+  try{ctx.waitUntil(caches.default.put(key,stored.clone()));}catch{}
+  return{items,cache:"MISS"};
+ }catch(error){
+  const cached=await staleItems();if(cached)return{items:cached,cache:"STALE"};
+  throw error;
+ }
+}
+
 async function calendarApi(request,ctx){
  if(request.method!=="GET"&&request.method!=="HEAD")return homeJson({error:"method_not_allowed"},405,request,{allow:"GET, HEAD, OPTIONS"});
  try{
   const result=await anilistCalendar(request,ctx);
   return homeJson({items:result.items,source:"anilist",cache:result.cache},200,request,{"X-Onika-Calendar-API":"1"});
  }catch(anilistError){
-  console.warn("AniList calendar failed; trying Shikimori",anilistError?.message||String(anilistError));
+  console.warn("AniList calendar failed; trying Tenrai",anilistError?.message||String(anilistError));
+ }
+ try{
+  const result=await tenraiCalendar(request,ctx);
+  return homeJson({items:result.items,source:"tenrai",cache:result.cache},200,request,{"X-Onika-Calendar-API":"1"});
+ }catch(tenraiError){
+  console.warn("Tenrai calendar failed; trying Shikimori",tenraiError?.message||String(tenraiError));
  }
  const target=new URL(SHIKIMORI_API + "/calendar");
  target.searchParams.set("censored","true");
