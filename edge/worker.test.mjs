@@ -15,6 +15,16 @@ test("serves home catalog from Shikimori",async t=>{
  const r=await worker.fetch(new Request("https://edge.example/api/home",{headers:{Origin:"https://supportonikaanime-stack.github.io"}}),env,ctx),body=await r.json();
  assert.equal(r.status,200);assert.equal(r.headers.get("x-onika-home-api"),"1");assert.equal(r.headers.get("access-control-allow-origin"),"https://supportonikaanime-stack.github.io");assert.equal(seen.length,4);assert.ok(seen.every(u=>u.origin==="https://shikimori.io"));assert.deepEqual(Object.keys(body).filter(k=>["hero","seasonal","popular","upcoming"].includes(k)).sort(),["hero","popular","seasonal","upcoming"]);assert.equal(body.hero.length,1);
 });
+test("keeps a valid empty result instead of substituting stale data",async t=>{
+ const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;let writes=0;
+ globalThis.caches={default:{async match(){return Response.json([{id:"old",name:"Old result"}]);},async put(){writes++;}}};
+ globalThis.fetch=async()=>Response.json([]);
+ t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
+ const r=await worker.fetch(new Request("https://edge.example/api/home"),env,ctx),body=await r.json();
+ assert.equal(r.status,200);assert.equal(body.hero.length,0);assert.equal(body.seasonal.length,0);
+ assert.equal(body.popular.length,0);assert.equal(body.upcoming.length,0);
+ assert.ok(Object.values(body.cache).every(value=>value==="MISS"));assert.equal(writes,4);
+});
 test("uses last successful exact-query data after transient upstream failure",async t=>{
  const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;let keyUrl="";globalThis.caches={default:{async match(req){keyUrl=req.url;return Response.json([{id:"cached",name:"Cached anime"}]);},async put(){}}};globalThis.fetch=async()=>new Response("unavailable",{status:503});t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
  const r=await worker.fetch(new Request("https://edge.example/api/home"),env,ctx),body=await r.json();assert.equal(r.status,200);assert.ok(keyUrl.includes("/__onika_home_cache/animes"));assert.ok(Object.values(body.cache).every(v=>v==="STALE"));assert.equal(body.hero[0].id,"cached");
