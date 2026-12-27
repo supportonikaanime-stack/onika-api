@@ -87,7 +87,7 @@ async function homeApi(request,ctx){
 }
 async function calendarApi(request,ctx){
  if(request.method!=="GET"&&request.method!=="HEAD")return homeJson({error:"method_not_allowed"},405,request,{allow:"GET, HEAD, OPTIONS"});
- const target=new URL("/calendar",SHIKIMORI_API);
+ const target=new URL(SHIKIMORI_API + "/calendar");
  target.searchParams.set("censored","true");
  try{
   const result=await cachedShikimoriList(target,request,ctx);
