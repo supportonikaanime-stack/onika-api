@@ -47,6 +47,26 @@ test("rejects invalid Kinopoisk search input without calling upstream",async t=>
  assert.equal(r.status,400);assert.equal(called,false);
 });
 
+test("uses AniList airing schedules as the primary calendar source",async t=>{
+ const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;let requested;
+ globalThis.caches={default:{async match(){return null;},async put(){}}};
+ globalThis.fetch=async(url,init)=>{
+  requested={url:String(url),method:init?.method,body:JSON.parse(init?.body||"{}")};
+  return Response.json({data:{Page:{airingSchedules:[
+   {airingAt:Math.floor(Date.now()/1000)+3600,episode:7,media:{id:1234,idMal:5678,format:"TV",isAdult:false,genres:["Action"],title:{english:"Calendar Anime",romaji:"Calendar Anime"},coverImage:{large:"https://img.example/poster.jpg"}}},
+   {airingAt:Math.floor(Date.now()/1000)+7200,episode:2,media:{id:1235,idMal:5679,format:"TV",isAdult:true,genres:["Hentai"],title:{english:"Adult Anime",romaji:"Adult Anime"},coverImage:{large:""}}}
+  ]}}});
+ };
+ t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
+ const r=await worker.fetch(new Request("https://edge.example/api/calendar",{headers:{Origin:"https://supportonikaanime-stack.github.io"}}),env,ctx);
+ const body=await r.json();
+ assert.equal(r.status,200);assert.equal(body.source,"anilist");assert.equal(body.items.length,2);
+ assert.equal(requested.url,"https://graphql.anilist.co");assert.equal(requested.method,"POST");
+ assert.equal(body.items[0].anime.id,"anilist_1234");assert.equal(body.items[0].anime.mal_id,5678);
+ assert.equal(body.items[0].next_episode,7);assert.equal(body.items[0].anime.name,"Calendar Anime");
+ assert.equal(body.items[1].anime.rating,"rx");
+});
+
 test("serves a censored Shikimori episode calendar",async t=>{
  const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;let requested;
  globalThis.caches={default:{async match(){return null;},async put(){}}};
