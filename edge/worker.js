@@ -93,7 +93,7 @@ async function anilistCalendar(request,ctx){
  try{stale=await caches.default.match(key);}catch{}
  const staleItems=async()=>{if(!stale)return null;try{const body=await stale.clone().json();return Array.isArray(body?.items)?body.items:null;}catch{return null;}};
  try{
-  const query=\`query ($from: Int!, $to: Int!) {
+  const query=`query ($from: Int!, $to: Int!) {
    Page(page: 1, perPage: 50) {
     airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, notYetAired: true, sort: TIME) {
      airingAt episode
@@ -104,7 +104,7 @@ async function anilistCalendar(request,ctx){
      }
     }
    }
-  }\`;
+  }`;
   const response=await fetch("https://graphql.anilist.co",{
    method:"POST",
    headers:{"Accept":"application/json","Content-Type":"application/json","User-Agent":"OnikaAnime/2.0"},
