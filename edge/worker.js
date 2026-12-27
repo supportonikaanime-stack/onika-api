@@ -105,19 +105,40 @@ async function anilistCalendar(request,ctx){
     }
    }
   }`;
-  const response=await fetch("https://graphql.anilist.co",{
+  const variables={from,to};
+  const endpoint="https://graphql.anilist.co";
+  let response=await fetch(endpoint,{
    method:"POST",
    headers:{"Accept":"application/json","Content-Type":"application/json","User-Agent":"OnikaAnime/2.0"},
-   body:JSON.stringify({query,variables:{from,to}}),
+   body:JSON.stringify({query,variables}),
    signal:AbortSignal.timeout(10000)
   });
-  if(!response.ok){
+  let payload=null;
+  if(response.ok){
+   payload=await response.json();
+   if(payload.errors?.length)payload=null;
+  }else{
    const status=response.status;await response.body?.cancel();
    if(TRANSIENT.has(status)){const cached=await staleItems();if(cached)return{items:cached,cache:"STALE"};}
-   throw new Error("AniList HTTP "+status);
   }
-  const payload=await response.json();
-  if(payload.errors?.length)throw new Error("AniList GraphQL: "+payload.errors[0].message);
+  // Некоторые сетевые фильтры режут POST GraphQL, поэтому повторяем тот же запрос методом GET.
+  if(!payload){
+   const getUrl=new URL(endpoint);
+   getUrl.searchParams.set("query",query);
+   getUrl.searchParams.set("variables",JSON.stringify(variables));
+   response=await fetch(getUrl.toString(),{
+    method:"GET",
+    headers:{"Accept":"application/json","User-Agent":"OnikaAnime/2.0"},
+    signal:AbortSignal.timeout(10000)
+   });
+   if(!response.ok){
+    const status=response.status;await response.body?.cancel();
+    if(TRANSIENT.has(status)){const cached=await staleItems();if(cached)return{items:cached,cache:"STALE"};}
+    throw new Error("AniList HTTP "+status+" (POST/GET)");
+   }
+   payload=await response.json();
+   if(payload.errors?.length)throw new Error("AniList GraphQL: "+payload.errors[0].message);
+  }
   const rows=payload.data?.Page?.airingSchedules;
   if(!Array.isArray(rows))throw new Error("AniList returned an invalid airing schedule");
   const items=rows.map(row=>{
