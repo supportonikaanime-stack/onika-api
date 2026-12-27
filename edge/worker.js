@@ -85,6 +85,25 @@ async function homeApi(request,ctx){
  if(errors.length===names.length)return homeJson({error:"home_catalog_unavailable",sections:errors},502,request);
  return homeJson({hero:shuffled(lists.hero,5),seasonal:lists.seasonal,popular:lists.popular,upcoming:lists.upcoming,errors,cache,source:"shikimori"},200,request,{"X-Onika-Home-API":"1"});
 }
+async function calendarApi(request,ctx){
+ if(request.method!=="GET"&&request.method!=="HEAD")return homeJson({error:"method_not_allowed"},405,request,{allow:"GET, HEAD, OPTIONS"});
+ const target=new URL(SHIKIMORI_API + "/calendar");
+ target.searchParams.set("censored","true");
+ try{
+  const result=await cachedShikimoriList(target,request,ctx);
+  const allowedKinds=new Set(["tv","movie","ova","ona","special"]);
+  const items=result.data.filter(row=>{
+   const anime=row?.anime;
+   if(!anime||!Number.isSafeInteger(Number(anime.id))||Number(anime.id)<=0)return false;
+   if(!allowedKinds.has(String(anime.kind||"").toLowerCase()))return false;
+   if(String(anime.rating||"").toLowerCase()==="rx")return false;
+   return !(Array.isArray(anime.genres)&&anime.genres.some(g=>String(g?.id??g).toLowerCase()==="12"));
+  });
+  return homeJson({items,cache:result.cache,source:"shikimori"},200,request,{"X-Onika-Calendar-API":"1"});
+ }catch{
+  return homeJson({error:"calendar_unavailable"},502,request);
+ }
+}
 export default{async fetch(request,env,ctx){
  const incoming=new URL(request.url);if(!isApiPath(incoming.pathname))return withCors(jsonError(404,"not_found"),request);
  const method=request.method.toUpperCase(),preflight=method==="OPTIONS"&&request.headers.has("Access-Control-Request-Method");
@@ -96,6 +115,7 @@ export default{async fetch(request,env,ctx){
  }
  if(!ALLOWED_METHODS.has(method))return withCors(jsonError(405,"method_not_allowed"),request);
  if(incoming.pathname==="/api/home"){const r=await homeApi(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}
+ if(incoming.pathname==="/api/calendar"){const r=await calendarApi(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}
  if(incoming.pathname==="/api/kinopoisk/search"){const r=await kinopoiskSearch(request,env,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
  const origin=configuredOrigin(env.API_ORIGIN);if(!origin)return withCors(jsonError(503,"edge_origin_not_configured"),request);
  const target=new URL(incoming.pathname+incoming.search,origin);if(target.origin!==origin.origin)return withCors(jsonError(400,"invalid_upstream"),request);
