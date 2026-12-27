@@ -94,7 +94,7 @@ async function calendarApi(request,ctx){
   const allowedKinds=new Set(["tv","movie","ova","ona","special"]);
   const items=result.data.filter(row=>{
    const anime=row?.anime;
-   if(!anime||! /^[1-9]\\d{0,14}$/.test(String(anime.id??"")))return false;
+   if(!anime||!Number.isSafeInteger(Number(anime.id))||Number(anime.id)<=0)return false;
    if(!allowedKinds.has(String(anime.kind||"").toLowerCase()))return false;
    if(String(anime.rating||"").toLowerCase()==="rx")return false;
    return !(Array.isArray(anime.genres)&&anime.genres.some(g=>String(g?.id??g).toLowerCase()==="12"));
