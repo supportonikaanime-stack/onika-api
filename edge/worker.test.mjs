@@ -85,6 +85,35 @@ test("retries AniList calendar over GET when POST is rejected",async t=>{
  assert.equal(body.items[0].anime.id,"anilist_9876");assert.equal(body.items[0].next_episode,3);
 });
 
+test("falls back to Tenrai weekly schedule when AniList is unavailable",async t=>{
+ const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;const calls=[];
+ const days=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+ const nextDay=days[(new Date().getUTCDay()+1)%7];
+ globalThis.caches={default:{async match(){return null;},async put(){}}};
+ globalThis.fetch=async(url,init)=>{
+  const target=String(url);calls.push({url:target,method:init?.method||"GET"});
+  if(target==="https://graphql.anilist.co"||target.startsWith("https://graphql.anilist.co?"))
+   return new Response("blocked",{status:403});
+  if(target.startsWith("https://api.tenrai.org/v1/schedules")){
+   assert.ok(target.includes("time_zone=UTC"));
+   return Response.json({pagination:{},data:[{
+    mal_id:12345,title:"Tenrai weekly anime",title_english:"Tenrai weekly anime",type:"TV",
+    status:"Currently Airing",rating:"PG-13",broadcast:{day:nextDay,time:"23:59",timezone:"UTC"},
+    genres:[{mal_id:1,name:"Action"}],
+    images:{jpg:{large_image_url:"https://img.example/tenrai.jpg"}}
+   }]});
+  }
+  throw new Error("Unexpected request "+target);
+ };
+ t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
+ const r=await worker.fetch(new Request("https://edge.example/api/calendar?timezone=UTC",{headers:{Origin:"https://supportonikaanime-stack.github.io"}}),env,ctx);
+ const body=await r.json();
+ assert.equal(r.status,200);assert.equal(body.source,"tenrai");assert.equal(body.items.length,1);
+ assert.equal(body.items[0].anime.tenrai_id,12345);assert.equal(body.items[0].anime.name,"Tenrai weekly anime");
+ assert.ok(Date.parse(body.items[0].next_episode_at)>Date.now());
+ assert.ok(calls.some(x=>x.url.startsWith("https://api.tenrai.org/v1/schedules")));
+});
+
 test("serves a censored Shikimori episode calendar",async t=>{
  const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;let requested;
  globalThis.caches={default:{async match(){return null;},async put(){}}};
