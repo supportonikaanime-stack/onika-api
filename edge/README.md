@@ -5,6 +5,10 @@ It forwards only `/api/*` and `/health*` paths to the fixed HTTPS origin in
 `API_ORIGIN`. The client cannot choose an upstream URL, so this is not an open
 URL proxy.
 
+## Main-site home API
+
+The existing `onika-api-edge` Worker also serves `GET /api/home` for the main OnikaAnime site. It requests hero candidates, current-season titles, top-rated titles, and upcoming titles from Shikimori. Each exact upstream query is fetched fresh first; a transient network/429/5xx failure may use the last successful cached response for that exact query. Valid empty arrays remain empty. The endpoint does not read or write Supabase and does not cache video streams.
+
 ## Deploy
 
 1. Enable a `workers.dev` subdomain in Cloudflare Workers & Pages.
