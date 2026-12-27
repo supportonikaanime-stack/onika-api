@@ -255,7 +255,10 @@ async function calendarApi(request,ctx){
  if(request.method!=="GET"&&request.method!=="HEAD")return homeJson({error:"method_not_allowed"},405,request,{allow:"GET, HEAD, OPTIONS"});
  try{
   const result=await anilistCalendar(request,ctx);
-  return homeJson({items:result.items,source:"anilist",cache:result.cache},200,request,{"X-Onika-Calendar-API":"1"});
+  if(result.items.length){
+   return homeJson({items:result.items,source:"anilist",cache:result.cache},200,request,{"X-Onika-Calendar-API":"1"});
+  }
+  console.info("AniList calendar returned no upcoming entries; trying Tenrai");
  }catch(anilistError){
   console.warn("AniList calendar failed; trying Tenrai",anilistError?.message||String(anilistError));
  }
