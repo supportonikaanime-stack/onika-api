@@ -62,7 +62,7 @@ async function kinopoiskSearch(request,env,ctx){
  const docs=Array.isArray(payload?.docs)?payload.docs:[];
  const results=docs.slice(0,10).map(item=>({
   id:Number(item?.id),name:item?.name||"",alternativeName:item?.alternativeName||"",enName:item?.enName||"",
-  year:item?.year??null,type:item?.type||"",typeNumber:item?.typeNumber??null,
+  year:item?.year??null,type:item?.type||"",typeNumber:item?.typeNumber??null,isSeries:item?.isSeries??null,
   rating:item?.rating?.kp??null
  })).filter(item=>Number.isSafeInteger(item.id)&&item.id>0);
  const body={results, total:Number(payload?.total)||results.length};
