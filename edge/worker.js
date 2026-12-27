@@ -21,11 +21,11 @@ function shikimoriUrl(params){
 }
 function homeCacheKey(target,request){return new Request(new URL("/__onika_home_cache"+target.pathname+target.search,request.url),{method:"GET"});}
 function seasonNow(){const d=new Date();return ["winter","spring","summer","fall"][Math.floor(d.getUTCMonth()/3)]+"_"+d.getUTCFullYear();}
-async function cachedShikimoriList(target,request,ctx){
+async function cachedShikimoriList(target,request,ctx,redirect="error",timeoutMs=7000){
  const key=homeCacheKey(target,request);let stale=null;try{stale=await caches.default.match(key);}catch{}
  const staleData=async()=>{if(!stale)return null;try{const d=await stale.clone().json();return Array.isArray(d)?d:null;}catch{return null;}};
  let upstream;
- try{upstream=await fetch(target,{method:"GET",headers:{Accept:"application/json","User-Agent":"OnikaAnime/2.0"},redirect:"error",signal:AbortSignal.timeout(7000)});}
+ try{upstream=await fetch(target,{method:"GET",headers:{Accept:"application/json","User-Agent":"OnikaAnime/2.0"},redirect,signal:AbortSignal.timeout(timeoutMs)});}
  catch(error){const cached=await staleData();if(cached)return{data:cached,cache:"STALE"};throw error;}
  if(!upstream.ok){const status=upstream.status;await upstream.body?.cancel();if(TRANSIENT.has(status)){const cached=await staleData();if(cached)return{data:cached,cache:"STALE"};}throw new Error("Shikimori HTTP "+status);}
  const data=await upstream.json();if(!Array.isArray(data))throw new Error("Unexpected Shikimori list response");
@@ -90,7 +90,7 @@ async function calendarApi(request,ctx){
  const target=new URL(SHIKIMORI_API + "/calendar");
  target.searchParams.set("censored","true");
  try{
-  const result=await cachedShikimoriList(target,request,ctx);
+  const result=await cachedShikimoriList(target,request,ctx,"follow",12000);
   const allowedKinds=new Set(["tv","movie","ova","ona","special"]);
   const items=result.data.filter(row=>{
    const anime=row?.anime;
@@ -100,7 +100,8 @@ async function calendarApi(request,ctx){
    return !(Array.isArray(anime.genres)&&anime.genres.some(g=>String(g?.id??g).toLowerCase()==="12"));
   });
   return homeJson({items,cache:result.cache,source:"shikimori"},200,request,{"X-Onika-Calendar-API":"1"});
- }catch{
+ }catch(error){
+  console.warn("Shikimori calendar request failed",error?.message||String(error));
   return homeJson({error:"calendar_unavailable"},502,request);
  }
 }
