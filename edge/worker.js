@@ -85,8 +85,61 @@ async function homeApi(request,ctx){
  if(errors.length===names.length)return homeJson({error:"home_catalog_unavailable",sections:errors},502,request);
  return homeJson({hero:shuffled(lists.hero,5),seasonal:lists.seasonal,popular:lists.popular,upcoming:lists.upcoming,errors,cache,source:"shikimori"},200,request,{"X-Onika-Home-API":"1"});
 }
+async function anilistCalendar(){
+ const now=Math.floor(Date.now()/1000);
+ const query=\`query ($from: Int!, $to: Int!) {
+  Page(page: 1, perPage: 50) {
+   airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, notYetAired: true, sort: TIME) {
+    airingAt episode
+    media {
+     id idMal format isAdult genres
+     title { romaji english }
+     coverImage { large }
+    }
+   }
+  }
+ }\`;
+ const response=await fetch("https://graphql.anilist.co",{
+  method:"POST",
+  headers:{"Accept":"application/json","Content-Type":"application/json","User-Agent":"OnikaAnime/2.0"},
+  body:JSON.stringify({query,variables:{from:now-3600,to:now+8*86400}}),
+  signal:AbortSignal.timeout(10000)
+ });
+ if(!response.ok){await response.body?.cancel();throw new Error("AniList HTTP "+response.status);}
+ const payload=await response.json();
+ if(payload.errors?.length)throw new Error("AniList GraphQL: "+payload.errors[0].message);
+ const rows=payload.data?.Page?.airingSchedules;
+ if(!Array.isArray(rows))throw new Error("AniList returned an invalid airing schedule");
+ return rows.map(row=>{
+  const media=row.media||{},format=String(media.format||"").toUpperCase();
+  const kind=format==="MOVIE"?"movie":format==="ONA"?"ona":"tv";
+  const title=media.title?.english||media.title?.romaji||"";
+  return {
+   next_episode:Number(row.episode)||null,
+   next_episode_at:new Date(Number(row.airingAt)*1000).toISOString(),
+   anime:{
+    id:"anilist_"+String(media.id||""),
+    anilist_id:Number(media.id)||null,
+    mal_id:Number(media.idMal)||null,
+    kind,
+    name:title,
+    russian:title,
+    rating:media.isAdult?"rx":"pg_13",
+    genres:Array.isArray(media.genres)?media.genres:[],
+    image:{original:media.coverImage?.large||""}
+   }
+  };
+ }).filter(row=>row.anime.anilist_id&&row.anime.name);
+}
+
 async function calendarApi(request,ctx){
  if(request.method!=="GET"&&request.method!=="HEAD")return homeJson({error:"method_not_allowed"},405,request,{allow:"GET, HEAD, OPTIONS"});
+ try{
+  const items=await anilistCalendar();
+  return homeJson({items,source:"anilist"},200,request,{"X-Onika-Calendar-API":"1"});
+ }catch(anilistError){
+  console.warn("AniList calendar failed; trying Shikimori",anilistError?.message||String(anilistError));
+ }
  const target=new URL(SHIKIMORI_API + "/calendar");
  target.searchParams.set("censored","true");
  try{
@@ -105,6 +158,7 @@ async function calendarApi(request,ctx){
   return homeJson({error:"calendar_unavailable"},502,request);
  }
 }
+
 export default{async fetch(request,env,ctx){
  const incoming=new URL(request.url);if(!isApiPath(incoming.pathname))return withCors(jsonError(404,"not_found"),request);
  const method=request.method.toUpperCase(),preflight=method==="OPTIONS"&&request.headers.has("Access-Control-Request-Method");
