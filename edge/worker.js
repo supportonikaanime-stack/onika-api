@@ -40,7 +40,7 @@ function homeJson(data,status,request,extra={}){
  return new Response(JSON.stringify(data),{status,headers:h});
 }
 
-const KINOPOISK_API="https://api.kinopoisk.dev/v1.4/movie/search";
+const KINOPOISK_API="https://eu-api.poiskkino.dev/v1.4/movie/search";
 function kinopoiskCacheKey(title,year,request){
  const u=new URL("/__onika_kp_cache",request.url);u.searchParams.set("title",title);if(year)u.searchParams.set("year",year);
  return new Request(u.toString(),{method:"GET"});
