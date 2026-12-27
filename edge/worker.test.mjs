@@ -1,76 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import worker from "./worker.js";
+const env={API_ORIGIN:"https://onika-api.relaxdev.ru"},ctx={waitUntil(){}};
 
-const env = { API_ORIGIN: "https://onika-api.relaxdev.ru" };
-
-test("rejects paths outside the API surface", async () => {
-  const request = new Request("https://onika-api-edge.example.workers.dev/private");
-  const response = await worker.fetch(request, env);
-  assert.equal(response.status, 404);
-  assert.deepEqual(await response.json(), { error: "not_found" });
+test("rejects paths outside the API surface",async()=>{const r=await worker.fetch(new Request("https://edge.example/private"),env,ctx);assert.equal(r.status,404);assert.deepEqual(await r.json(),{error:"not_found"});});
+test("rejects unsupported HTTP methods",async()=>{const r=await worker.fetch(new Request("https://edge.example/health",{method:"DELETE"}),env,ctx);assert.equal(r.status,405);});
+test("forwards API path, authorization and browser origin",async t=>{
+ const old=globalThis.fetch;let got;globalThis.fetch=async req=>{got={url:req.url,authorization:req.headers.get("authorization"),origin:req.headers.get("origin"),body:await req.text()};return Response.json({ok:true});};t.after(()=>globalThis.fetch=old);
+ const req=new Request("https://edge.example/api/personal/player-progress?limit=20",{method:"POST",headers:{Authorization:"Bearer test-access-token","Content-Type":"application/json",Origin:"https://supportonikaanime-stack.github.io"},body:JSON.stringify({items:[]})});
+ const r=await worker.fetch(req,env,ctx);assert.equal(r.status,200);assert.equal(got.url,"https://onika-api.relaxdev.ru/api/personal/player-progress?limit=20");assert.equal(got.authorization,"Bearer test-access-token");assert.equal(got.origin,"https://supportonikaanime-stack.github.io");assert.deepEqual(JSON.parse(got.body),{items:[]});
 });
-
-test("rejects unsupported HTTP methods", async () => {
-  const request = new Request("https://onika-api-edge.example.workers.dev/health", { method: "DELETE" });
-  const response = await worker.fetch(request, env);
-  assert.equal(response.status, 405);
+test("serves home catalog from Shikimori",async t=>{
+ const oldFetch=globalThis.fetch,oldCaches=globalThis.caches,seen=[];globalThis.caches={default:{async match(){return null;},async put(){}}};globalThis.fetch=async url=>{seen.push(new URL(url));return Response.json([{id:String(seen.length),name:"Test anime"}]);};t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
+ const r=await worker.fetch(new Request("https://edge.example/api/home",{headers:{Origin:"https://supportonikaanime-stack.github.io"}}),env,ctx),body=await r.json();
+ assert.equal(r.status,200);assert.equal(r.headers.get("x-onika-home-api"),"1");assert.equal(r.headers.get("access-control-allow-origin"),"https://supportonikaanime-stack.github.io");assert.equal(seen.length,4);assert.ok(seen.every(u=>u.origin==="https://shikimori.io"));assert.deepEqual(Object.keys(body).filter(k=>["hero","seasonal","popular","upcoming"].includes(k)).sort(),["hero","popular","seasonal","upcoming"]);assert.equal(body.hero.length,1);
 });
-
-test("forwards the fixed API path, authorization and browser origin", async (t) => {
-  const originalFetch = globalThis.fetch;
-  let received;
-  globalThis.fetch = async (request) => {
-    received = {
-      url: request.url,
-      authorization: request.headers.get("authorization"),
-      origin: request.headers.get("origin"),
-      body: await request.text()
-    };
-    return Response.json({ ok: true }, { status: 200 });
-  };
-  t.after(() => { globalThis.fetch = originalFetch; });
-
-  const request = new Request("https://onika-api-edge.example.workers.dev/api/personal/player-progress?limit=20", {
-    method: "POST",
-    headers: {
-      "Authorization": "Bearer test-access-token",
-      "Content-Type": "application/json",
-      "Origin": "https://supportonikaanime-stack.github.io"
-    },
-    body: JSON.stringify({ items: [] })
-  });
-  const response = await worker.fetch(request, env);
-
-  assert.equal(response.status, 200);
-  assert.equal(received.url, "https://onika-api.relaxdev.ru/api/personal/player-progress?limit=20");
-  assert.equal(received.authorization, "Bearer test-access-token");
-  assert.equal(received.origin, "https://supportonikaanime-stack.github.io");
-  assert.deepEqual(JSON.parse(received.body), { items: [] });
-  assert.deepEqual(await response.json(), { ok: true });
+test("uses last successful exact-query data after transient upstream failure",async t=>{
+ const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;let keyUrl="";globalThis.caches={default:{async match(req){keyUrl=req.url;return Response.json([{id:"cached",name:"Cached anime"}]);},async put(){}}};globalThis.fetch=async()=>new Response("unavailable",{status:503});t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
+ const r=await worker.fetch(new Request("https://edge.example/api/home"),env,ctx),body=await r.json();assert.equal(r.status,200);assert.ok(keyUrl.includes("/__onika_home_cache/animes"));assert.ok(Object.values(body.cache).every(v=>v==="STALE"));assert.equal(body.hero[0].id,"cached");
 });
-
-test("does not follow redirects to a second upstream host", async (t) => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(null, {
-    status: 302,
-    headers: { Location: "https://example.net/redirect" }
-  });
-  t.after(() => { globalThis.fetch = originalFetch; });
-
-  const response = await worker.fetch(
-    new Request("https://onika-api-edge.example.workers.dev/health"),
-    env
-  );
-  assert.equal(response.status, 502);
-  assert.deepEqual(await response.json(), { error: "upstream_redirect_disallowed" });
-});
-
-test("rejects an invalid upstream configuration", async () => {
-  const response = await worker.fetch(
-    new Request("https://onika-api-edge.example.workers.dev/health"),
-    { API_ORIGIN: "http://127.0.0.1:8080" }
-  );
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "edge_origin_not_configured" });
-});
+test("blocks redirects to another upstream host",async t=>{const old=globalThis.fetch;globalThis.fetch=async()=>new Response(null,{status:302,headers:{Location:"https://example.net/redirect"}});t.after(()=>globalThis.fetch=old);const r=await worker.fetch(new Request("https://edge.example/health"),env,ctx);assert.equal(r.status,502);assert.deepEqual(await r.json(),{error:"upstream_redirect_disallowed"});});
+test("rejects invalid upstream configuration",async()=>{const r=await worker.fetch(new Request("https://edge.example/health"),{API_ORIGIN:"http://127.0.0.1:8080"},ctx);assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:"edge_origin_not_configured"});});
