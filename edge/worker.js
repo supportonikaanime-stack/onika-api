@@ -1,100 +1,78 @@
-const ALLOWED_METHODS = new Set(["GET", "HEAD", "OPTIONS", "POST"]);
-const HOP_BY_HOP_HEADERS = [
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade"
-];
-
-function jsonError(status, error) {
-  return new Response(JSON.stringify({ error }), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff"
-    }
-  });
+const ALLOWED_METHODS=new Set(["GET","HEAD","POST","OPTIONS"]);
+const ALLOWED_ORIGINS=new Set(["https://supportonikaanime-stack.github.io","https://onika-app.support-onikaanime.workers.dev","https://onika-progress-debug.pages.dev","https://722545fd.onika-progress-debug.pages.dev"]);
+const UPSTREAM_ORIGIN_MAP=new Map([["https://onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://722545fd.onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://onika-app.support-onikaanime.workers.dev","https://supportonikaanime-stack.github.io"]]);
+const ALLOWED_HEADERS=new Set(["accept","authorization","content-type"]);
+const HOP_BY_HOP_HEADERS=["connection","keep-alive","proxy-authenticate","proxy-authorization","te","trailer","transfer-encoding","upgrade"];
+const SHIKIMORI_API="https://shikimori.io/api";
+const TRANSIENT=new Set([408,425,429,500,502,503,504]);
+function jsonError(status,error){return new Response(JSON.stringify({error}),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});}
+function withCors(response,request){
+ const origin=request.headers.get("Origin"),headers=new Headers(response.headers),vary=new Set((headers.get("Vary")||"").split(",").map(v=>v.trim()).filter(Boolean));
+ vary.add("Origin");headers.set("Vary",[...vary].join(", "));
+ if(origin&&ALLOWED_ORIGINS.has(origin)){headers.set("Access-Control-Allow-Origin",origin);headers.set("Access-Control-Allow-Methods","GET, HEAD, POST, OPTIONS");headers.set("Access-Control-Allow-Headers","Accept, Authorization, Content-Type");headers.set("Access-Control-Expose-Headers","X-Onika-API-Relay, X-Onika-Home-API");}
+ else{headers.delete("Access-Control-Allow-Origin");headers.delete("Access-Control-Allow-Credentials");}
+ return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
 }
-
-function configuredOrigin(value) {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" || url.username || url.password ||
-        url.port || url.pathname !== "/" || url.search || url.hash) return null;
-    return url;
-  } catch {
-    return null;
-  }
+function configuredOrigin(value){try{const u=new URL(value);if(u.protocol!=="https:"||u.username||u.password||u.port||u.pathname!=="/"||u.search||u.hash)return null;return u;}catch{return null;}}
+function isApiPath(path){return path==="/health"||path.startsWith("/health/")||path.startsWith("/api/");}
+function shikimoriUrl(params){
+ const u=new URL("/animes",SHIKIMORI_API);for(const [k,v] of Object.entries(params))u.searchParams.set(k,String(v));
+ u.searchParams.set("kind","tv,movie,ova,ona,special");u.searchParams.set("rating","!rx");u.searchParams.set("genre","!12");return u;
 }
-
-function isApiPath(pathname) {
-  return pathname === "/health" ||
-    pathname.startsWith("/health/") ||
-    pathname.startsWith("/api/");
+function homeCacheKey(target,request){return new Request(new URL("/__onika_home_cache"+target.pathname+target.search,request.url),{method:"GET"});}
+function seasonNow(){const d=new Date();return ["winter","spring","summer","fall"][Math.floor(d.getUTCMonth()/3)]+"_"+d.getUTCFullYear();}
+async function cachedShikimoriList(target,request,ctx){
+ const key=homeCacheKey(target,request);let stale=null;try{stale=await caches.default.match(key);}catch{}
+ const staleData=async()=>{if(!stale)return null;try{const d=await stale.clone().json();return Array.isArray(d)?d:null;}catch{return null;}};
+ let upstream;
+ try{upstream=await fetch(target,{method:"GET",headers:{Accept:"application/json","User-Agent":"OnikaAnime/2.0"},redirect:"error",signal:AbortSignal.timeout(7000)});}
+ catch(error){const cached=await staleData();if(cached)return{data:cached,cache:"STALE"};throw error;}
+ if(!upstream.ok){const status=upstream.status;await upstream.body?.cancel();if(TRANSIENT.has(status)){const cached=await staleData();if(cached)return{data:cached,cache:"STALE"};}throw new Error("Shikimori HTTP "+status);}
+ const data=await upstream.json();if(!Array.isArray(data))throw new Error("Unexpected Shikimori list response");
+ const stored=new Response(JSON.stringify(data),{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"public, max-age=604800","x-content-type-options":"nosniff"}});
+ try{ctx.waitUntil(caches.default.put(key,stored.clone()));}catch{}
+ return{data,cache:"MISS"};
 }
-
-export default {
-  async fetch(request, env) {
-    const origin = configuredOrigin(env.API_ORIGIN);
-    if (!origin) return jsonError(503, "edge_origin_not_configured");
-
-    const incoming = new URL(request.url);
-    if (!isApiPath(incoming.pathname)) return jsonError(404, "not_found");
-
-    const method = request.method.toUpperCase();
-    if (!ALLOWED_METHODS.has(method)) return jsonError(405, "method_not_allowed");
-
-    const upstreamUrl = new URL(incoming.pathname + incoming.search, origin);
-    if (upstreamUrl.origin !== origin.origin) return jsonError(400, "invalid_upstream");
-
-    try {
-      const upstreamRequest = new Request(upstreamUrl, request);
-      for (const name of HOP_BY_HOP_HEADERS) upstreamRequest.headers.delete(name);
-      upstreamRequest.headers.delete("host");
-      upstreamRequest.headers.delete("x-forwarded-for");
-      upstreamRequest.headers.delete("x-forwarded-host");
-      upstreamRequest.headers.delete("x-real-ip");
-      upstreamRequest.headers.delete("forwarded");
-      const safeRequest = new Request(upstreamRequest, { redirect: "manual" });
-      const upstream = await fetch(safeRequest);
-
-      // Do not follow redirects to arbitrary hosts. All API endpoints are expected
-      // to answer directly; a redirect would make the browser bypass this relay.
-      // 304 is cache revalidation, not a redirect, and must pass through.
-      if (upstream.status >= 300 && upstream.status < 400 && upstream.status !== 304) {
-        const location = upstream.headers.get("location");
-        let redirectTarget = null;
-        try {
-          const parsed = location ? new URL(location, upstreamUrl) : null;
-          if (parsed) redirectTarget = { origin: parsed.origin, pathname: parsed.pathname };
-        } catch {
-          redirectTarget = { invalid: true };
-        }
-        console.warn("Onika API upstream redirect blocked", {
-          status: upstream.status,
-          target: redirectTarget
-        });
-        await upstream.body?.cancel();
-        return jsonError(502, "upstream_redirect_disallowed");
-      }
-
-      const responseHeaders = new Headers(upstream.headers);
-      for (const name of HOP_BY_HOP_HEADERS) responseHeaders.delete(name);
-      responseHeaders.set("x-onika-api-relay", "edge");
-      responseHeaders.set("x-content-type-options", "nosniff");
-
-      return new Response(upstream.body, {
-        status: upstream.status,
-        statusText: upstream.statusText,
-        headers: responseHeaders
-      });
-    } catch {
-      return jsonError(502, "upstream_unavailable");
-    }
-  }
-};
+function shuffled(items,limit){const a=items.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a.slice(0,limit);}
+function homeJson(data,status,request,extra={}){
+ const h=new Headers({"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff",...extra}),origin=request.headers.get("Origin");
+ if(origin&&ALLOWED_ORIGINS.has(origin)){h.set("Access-Control-Allow-Origin",origin);h.set("Access-Control-Allow-Methods","GET, HEAD, OPTIONS");h.set("Access-Control-Allow-Headers","Accept, Content-Type");h.append("Vary","Origin");}
+ return new Response(JSON.stringify(data),{status,headers:h});
+}
+async function homeApi(request,ctx){
+ if(request.method!=="GET"&&request.method!=="HEAD")return homeJson({error:"method_not_allowed"},405,request,{allow:"GET, HEAD, OPTIONS"});
+ const targets={
+  hero:shikimoriUrl({limit:30,page:1,order:"popularity"}),
+  seasonal:shikimoriUrl({season:seasonNow(),limit:6,page:1,order:"popularity"}),
+  popular:shikimoriUrl({limit:6,page:1,order:"ranked"}),
+  upcoming:shikimoriUrl({status:"anons",limit:6,page:1,order:"popularity"})
+ };
+ const names=Object.keys(targets),settled=await Promise.allSettled(names.map(n=>cachedShikimoriList(targets[n],request,ctx)));
+ const lists={},errors=[],cache={};
+ settled.forEach((r,i)=>{const n=names[i];if(r.status==="fulfilled"){lists[n]=r.value.data;cache[n]=r.value.cache;}else{lists[n]=[];errors.push(n);}});
+ if(errors.length===names.length)return homeJson({error:"home_catalog_unavailable",sections:errors},502,request);
+ return homeJson({hero:shuffled(lists.hero,5),seasonal:lists.seasonal,popular:lists.popular,upcoming:lists.upcoming,errors,cache,source:"shikimori"},200,request,{"X-Onika-Home-API":"1"});
+}
+export default{async fetch(request,env,ctx){
+ const incoming=new URL(request.url);if(!isApiPath(incoming.pathname))return withCors(jsonError(404,"not_found"),request);
+ const method=request.method.toUpperCase(),preflight=method==="OPTIONS"&&request.headers.has("Access-Control-Request-Method");
+ if(preflight){
+  const origin=request.headers.get("Origin");if(!origin||!ALLOWED_ORIGINS.has(origin))return withCors(jsonError(403,"cors_origin_not_allowed"),request);
+  const requested=(request.headers.get("Access-Control-Request-Method")||"").toUpperCase();if(!ALLOWED_METHODS.has(requested)||requested==="OPTIONS")return withCors(jsonError(405,"cors_method_not_allowed"),request);
+  const hs=(request.headers.get("Access-Control-Request-Headers")||"").split(",").map(v=>v.trim().toLowerCase()).filter(Boolean);if(hs.some(h=>!ALLOWED_HEADERS.has(h)))return withCors(jsonError(403,"cors_header_not_allowed"),request);
+  return new Response(null,{status:204,headers:{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"GET, HEAD, POST, OPTIONS","Access-Control-Allow-Headers":"Accept, Authorization, Content-Type","Access-Control-Max-Age":"86400","Cache-Control":"no-store","Vary":"Origin, Access-Control-Request-Method, Access-Control-Request-Headers"}});
+ }
+ if(!ALLOWED_METHODS.has(method))return withCors(jsonError(405,"method_not_allowed"),request);
+ if(incoming.pathname==="/api/home"){const r=await homeApi(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}
+ const origin=configuredOrigin(env.API_ORIGIN);if(!origin)return withCors(jsonError(503,"edge_origin_not_configured"),request);
+ const target=new URL(incoming.pathname+incoming.search,origin);if(target.origin!==origin.origin)return withCors(jsonError(400,"invalid_upstream"),request);
+ try{
+  const req=new Request(target,request);for(const n of HOP_BY_HOP_HEADERS)req.headers.delete(n);
+  for(const n of ["host","x-forwarded-for","x-forwarded-host","x-real-ip","forwarded"])req.headers.delete(n);
+  const mapped=UPSTREAM_ORIGIN_MAP.get(request.headers.get("Origin"));if(mapped)req.headers.set("Origin",mapped);
+  const upstream=await fetch(new Request(req,{redirect:"manual"}));
+  if(upstream.status>=300&&upstream.status<400&&upstream.status!==304){await upstream.body?.cancel();return withCors(jsonError(502,"upstream_redirect_disallowed"),request);}
+  const h=new Headers(upstream.headers);for(const n of HOP_BY_HOP_HEADERS)h.delete(n);h.set("x-onika-api-relay","edge");h.set("x-content-type-options","nosniff");
+  return withCors(new Response(upstream.body,{status:upstream.status,statusText:upstream.statusText,headers:h}),request);
+ }catch{return withCors(jsonError(502,"upstream_unavailable"),request);}
+}};
