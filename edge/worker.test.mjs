@@ -67,6 +67,24 @@ test("uses AniList airing schedules as the primary calendar source",async t=>{
  assert.equal(body.items[1].anime.rating,"rx");
 });
 
+test("retries AniList calendar over GET when POST is rejected",async t=>{
+ const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;const methods=[];
+ globalThis.caches={default:{async match(){return null;},async put(){}}};
+ globalThis.fetch=async(url,init)=>{
+  methods.push(init?.method||"GET");
+  if(init?.method==="POST")return new Response("method not allowed",{status:405});
+  return Response.json({data:{Page:{airingSchedules:[
+   {airingAt:Math.floor(Date.now()/1000)+3600,episode:3,media:{id:9876,idMal:6789,format:"TV",isAdult:false,genres:["Drama"],title:{english:"GET fallback anime",romaji:"GET fallback anime"},coverImage:{large:"https://img.example/get-fallback.jpg"}}}
+  ]}}});
+ };
+ t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches;});
+ const r=await worker.fetch(new Request("https://edge.example/api/calendar",{headers:{Origin:"https://supportonikaanime-stack.github.io"}}),env,ctx);
+ const body=await r.json();
+ assert.equal(r.status,200);assert.deepEqual(methods,["POST","GET"]);
+ assert.equal(body.source,"anilist");assert.equal(body.items.length,1);
+ assert.equal(body.items[0].anime.id,"anilist_9876");assert.equal(body.items[0].next_episode,3);
+});
+
 test("serves a censored Shikimori episode calendar",async t=>{
  const oldFetch=globalThis.fetch,oldCaches=globalThis.caches;let requested;
  globalThis.caches={default:{async match(){return null;},async put(){}}};
