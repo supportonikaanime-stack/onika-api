@@ -1192,7 +1192,7 @@ async function sendAnimeVostJson(endpoint, fields, res) {
       },
       body: new URLSearchParams(fields).toString(),
       redirect: 'error',
-      signal: AbortSignal.timeout(12000)
+      signal: AbortSignal.timeout(5000)
     });
     if (!upstream.ok) {
       await upstream.body?.cancel();
@@ -1206,7 +1206,7 @@ async function sendAnimeVostJson(endpoint, fields, res) {
     }
     return res.json(data);
   } catch (error) {
-    console.warn('AnimeVost metadata:', error.name);
+    console.warn('AnimeVost metadata:', error.name, error.code || '', error.message || '');
     return res.status(502).json({error: 'animevost_unavailable'});
   }
 }
