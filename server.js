@@ -1152,7 +1152,7 @@ app.get('/api/anime-images', async (req, res) => {
 async function sendAniLibertyJson(path, res) {
   try {
     const result = await fetch('https://aniliberty.top/api/v1' + path, {
-      headers: {Accept: 'application/json'}, redirect: 'error', signal: AbortSignal.timeout(5000)
+      headers: {Accept: 'application/json'}, redirect: 'error', signal: AbortSignal.timeout(15000)
     });
     if (result.status === 404) {
       await result.body?.cancel();
