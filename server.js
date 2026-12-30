@@ -1221,7 +1221,7 @@ app.get('/api/animevost/search', (req, res) => {
 
 app.get('/api/animevost/release/:id', (req, res) => {
   const id = req.params.id;
-  if (!/^[1-9]\\d{0,9}$/.test(id)) return res.status(400).json({error: 'invalid_release'});
+  if (!/^[1-9]\d{0,9}$/.test(id)) return res.status(400).json({error: 'invalid_release'});
   res.set('Cache-Control', 'no-store');
   return sendAnimeVostJson('playlist', {id}, res);
 });
