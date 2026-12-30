@@ -1067,6 +1067,57 @@ function publicImageUrl(value) {
     return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
   } catch { return ''; }
 }
+const imageWriteAttempts = new Map();
+function validKitsuBannerUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) return '';
+  try {
+    const url = new URL(value);
+    const hostAllowed = url.hostname === 'media.kitsu.io' || url.hostname === 'media.kitsu.app';
+    return url.protocol === 'https:' && hostAllowed && !url.username && !url.password &&
+      !url.port && !url.search && !url.hash ? url.href : '';
+  } catch { return ''; }
+}
+app.post('/api/anime-images', async (req, res) => {
+  if (!requireConfig(res)) return;
+  res.set('Cache-Control', 'no-store');
+  const origin = req.get('Origin');
+  const configuredOrigin = (process.env.ONIKA_WEB_ORIGIN || '').trim();
+  if (!origin || !configuredOrigin || origin !== configuredOrigin) {
+    return res.status(403).json({error: 'origin_not_allowed'});
+  }
+  if (!req.is('application/json')) return res.status(415).json({error: 'invalid_input'});
+  const now = Date.now();
+  const client = String(req.ip || '').slice(0, 100);
+  const recent = imageWriteAttempts.get(client) || [];
+  const active = recent.filter(time => now - time < 60000);
+  if (active.length >= 30) return res.status(429).json({error: 'rate_limited'});
+  active.push(now);
+  imageWriteAttempts.set(client, active);
+  if (imageWriteAttempts.size > 2000) {
+    for (const [key, times] of imageWriteAttempts) {
+      if (!times.some(time => now - time < 60000)) imageWriteAttempts.delete(key);
+    }
+  }
+
+  const id = req.body?.shikimori_id;
+  const banner = validKitsuBannerUrl(req.body?.banner_url);
+  if (!Number.isSafeInteger(id) || id <= 0 || !banner) {
+    return res.status(400).json({error: 'invalid_image'});
+  }
+  try {
+    await pool.query(`
+      INSERT INTO public.anime_images (shikimori_id, banner_url, updated_at)
+      VALUES ($1, $2, now())
+      ON CONFLICT (shikimori_id) DO UPDATE
+      SET banner_url = EXCLUDED.banner_url, updated_at = EXCLUDED.updated_at
+    `, [id, banner]);
+    return res.status(204).end();
+  } catch (error) {
+    console.error('Anime image save:', error.code || 'unknown');
+    return res.status(502).json({error: 'anime_images_unavailable'});
+  }
+});
+
 app.get('/api/anime-images', async (req, res) => {
   if (!requireConfig(res)) return;
   const raw = req.query.ids;
