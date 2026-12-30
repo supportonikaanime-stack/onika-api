@@ -1025,7 +1025,7 @@ app.get('/api/anime/:id', async (req, res) => {
     const [anime, screenshots] = shikiResult.value;
     const row = toRow(anime, Array.isArray(screenshots) ? screenshots : []);
     void upsertRows([row]).catch(error => console.error('Anime background save error:', error));
-    return res.json(fresh ? cached : row);
+    return res.json(row);
   }
   console.error('Anime Shikimori error:', shikiResult.reason);
   if (cached) return res.json({ ...cached, stale: true });
@@ -1160,7 +1160,7 @@ app.get('/api/catalog', async (req, res) => {
     // Быстро отдаём источник, который уже ответил; обновление каталога
     // и карточек PostgreSQL идёт параллельно в фоне.
     void persistCatalog(rawPath, data).catch(error => console.error('Catalog background save error:', error));
-    return res.json(fresh ? cached.payload : data);
+    return res.json(data);
   }
   if (cached) {
     res.set('X-Cache', 'STALE');
@@ -1187,6 +1187,13 @@ app.get('/api/shikimori-metadata', async (req, res) => {
   }
   const ids = [...new Set(raw.split(','))];
   const query = 'query ($ids: String!, $limit: Int!) { animes(ids: $ids, limit: $limit) { id rating genres { id name russian } poster { mainUrl originalUrl previewUrl } } }';
+  const cacheKey = 'metadata:' + ids.slice().sort((a, b) => Number(a) - Number(b)).join(',');
+  let cached = null;
+  try {
+    cached = await readCatalogPage(cacheKey);
+  } catch (error) {
+    console.warn('Shikimori metadata cache read:', error.code || error.name);
+  }
   try {
     const upstream = await fetch(`${SHIKIMORI_API}/graphql`, {
       method:'POST', redirect:'error', signal:AbortSignal.timeout(5500),
@@ -1197,10 +1204,17 @@ app.get('/api/shikimori-metadata', async (req, res) => {
     const rows = (await upstream.json())?.data?.animes;
     if (!Array.isArray(rows)) throw new Error('Invalid metadata');
     const selected = new Set(ids);
-    res.set('Cache-Control','public, max-age=300');
-    return res.json({data:{animes:rows.filter(row => selected.has(String(row?.id)))}});
+    const payload = {data:{animes:rows.filter(row => selected.has(String(row?.id)))}};
+    void saveCatalogPage(cacheKey, payload).catch(error =>
+      console.warn('Shikimori metadata cache save:', error.code || error.name));
+    res.set('Cache-Control','public, max-age=60');
+    return res.json(payload);
   } catch (error) {
     console.warn('Shikimori metadata:', error.name);
+    if (cached && cached.payload && Array.isArray(cached.payload?.data?.animes)) {
+      res.set('X-Cache','STALE');
+      return res.json(cached.payload);
+    }
     return res.status(502).json({error:'shikimori_metadata_unavailable'});
   }
 });
