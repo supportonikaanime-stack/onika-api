@@ -967,6 +967,13 @@ async function saveCatalogPage(cacheKey, payload) {
   `, [cacheKey, JSON.stringify(payload)]);
 }
 
+function isTransientShikimoriError(error) {
+  const match = /Shikimori (\d{3})/.exec(String(error?.message || ''));
+  if (!match) return true; // Network errors and timeouts are transient.
+  const status = Number(match[1]);
+  return status === 429 || status >= 500;
+}
+
 async function shiki(path) {
   const normalizedPath = String(path).replace(/^\/+/, '');
   const url = new URL(`${SHIKIMORI_API}/${normalizedPath}`);
@@ -1028,8 +1035,9 @@ app.get('/api/anime/:id', async (req, res) => {
     return res.json(row);
   }
   console.error('Anime Shikimori error:', shikiResult.reason);
-  if (cached) return res.json({ ...cached, stale: true });
-  return res.status(502).json({ error: 'Anime cache unavailable' });
+  if (cached && isTransientShikimoriError(shikiResult.reason)) return res.json({ ...cached, stale: true });
+  const status = /Shikimori 404/.test(String(shikiResult.reason?.message || '')) ? 404 : 502;
+  return res.status(status).json({ error: status === 404 ? 'Anime not found' : 'Anime unavailable' });
 });
 
 // Only public image fields; do not fetch user-provided URLs on the server.
@@ -1162,7 +1170,7 @@ app.get('/api/catalog', async (req, res) => {
     void persistCatalog(rawPath, data).catch(error => console.error('Catalog background save error:', error));
     return res.json(data);
   }
-  if (cached) {
+  if (cached && isTransientShikimoriError(shikiResult.reason)) {
     res.set('X-Cache', 'STALE');
     return res.json(cached.payload);
   }
@@ -1211,7 +1219,7 @@ app.get('/api/shikimori-metadata', async (req, res) => {
     return res.json(payload);
   } catch (error) {
     console.warn('Shikimori metadata:', error.name);
-    if (cached && cached.payload && Array.isArray(cached.payload?.data?.animes)) {
+    if (cached && isTransientShikimoriError(error) && cached.payload && Array.isArray(cached.payload?.data?.animes)) {
       res.set('X-Cache','STALE');
       return res.json(cached.payload);
     }
