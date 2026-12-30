@@ -1181,6 +1181,51 @@ app.get('/api/aniliberty/release/:key', (req, res) => {
   return sendAniLibertyJson('/anime/releases/' + encodeURIComponent(key), res);
 });
 
+// Public AnimeVost metadata adapter. Video files are returned as direct HTTPS URLs; this API does not proxy media.
+async function sendAnimeVostJson(endpoint, fields, res) {
+  try {
+    const upstream = await fetch('https://api.animevost.org/v1/' + endpoint, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: new URLSearchParams(fields).toString(),
+      redirect: 'error',
+      signal: AbortSignal.timeout(12000)
+    });
+    if (!upstream.ok) {
+      await upstream.body?.cancel();
+      return res.status(502).json({error: 'animevost_unavailable'});
+    }
+    const raw = await upstream.text();
+    if (raw.length > 2_000_000) return res.status(502).json({error: 'animevost_response_too_large'});
+    let data;
+    try { data = JSON.parse(raw); } catch {
+      return res.status(502).json({error: 'animevost_invalid_response'});
+    }
+    return res.json(data);
+  } catch (error) {
+    console.warn('AnimeVost metadata:', error.name);
+    return res.status(502).json({error: 'animevost_unavailable'});
+  }
+}
+
+app.get('/api/animevost/search', (req, res) => {
+  const query = req.query.query;
+  if (typeof query !== 'string' || query.trim().length < 2 || query.length > 160) {
+    return res.status(400).json({error: 'invalid_query'});
+  }
+  return sendAnimeVostJson('search', {name: query.trim()}, res);
+});
+
+app.get('/api/animevost/release/:id', (req, res) => {
+  const id = req.params.id;
+  if (!/^[1-9]\d{0,9}$/.test(id)) return res.status(400).json({error: 'invalid_release'});
+  res.set('Cache-Control', 'no-store');
+  return sendAnimeVostJson('playlist', {id}, res);
+});
+
 app.get('/api/anime-catalog', async (req, res) => {
   if (!requireConfig(res)) return;
 
