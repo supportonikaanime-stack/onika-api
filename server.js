@@ -967,6 +967,13 @@ async function saveCatalogPage(cacheKey, payload) {
   `, [cacheKey, JSON.stringify(payload)]);
 }
 
+function isTransientShikimoriError(error) {
+  const match = /Shikimori (\d{3})/.exec(String(error?.message || ''));
+  if (!match) return true; // Network errors and timeouts are transient.
+  const status = Number(match[1]);
+  return status === 429 || status >= 500;
+}
+
 async function shiki(path) {
   const normalizedPath = String(path).replace(/^\/+/, '');
   const url = new URL(`${SHIKIMORI_API}/${normalizedPath}`);
@@ -1025,11 +1032,12 @@ app.get('/api/anime/:id', async (req, res) => {
     const [anime, screenshots] = shikiResult.value;
     const row = toRow(anime, Array.isArray(screenshots) ? screenshots : []);
     void upsertRows([row]).catch(error => console.error('Anime background save error:', error));
-    return res.json(fresh ? cached : row);
+    return res.json(row);
   }
   console.error('Anime Shikimori error:', shikiResult.reason);
-  if (cached) return res.json({ ...cached, stale: true });
-  return res.status(502).json({ error: 'Anime cache unavailable' });
+  if (cached && isTransientShikimoriError(shikiResult.reason)) return res.json({ ...cached, stale: true });
+  const status = /Shikimori 404/.test(String(shikiResult.reason?.message || '')) ? 404 : 502;
+  return res.status(status).json({ error: status === 404 ? 'Anime not found' : 'Anime unavailable' });
 });
 
 // Only public image fields; do not fetch user-provided URLs on the server.
@@ -1059,6 +1067,57 @@ function publicImageUrl(value) {
     return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
   } catch { return ''; }
 }
+const imageWriteAttempts = new Map();
+function validKitsuBannerUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) return '';
+  try {
+    const url = new URL(value);
+    const hostAllowed = url.hostname === 'media.kitsu.io' || url.hostname === 'media.kitsu.app';
+    return url.protocol === 'https:' && hostAllowed && !url.username && !url.password &&
+      !url.port && !url.search && !url.hash ? url.href : '';
+  } catch { return ''; }
+}
+app.post('/api/anime-images', async (req, res) => {
+  if (!requireConfig(res)) return;
+  res.set('Cache-Control', 'no-store');
+  const origin = req.get('Origin');
+  const configuredOrigin = (process.env.ONIKA_WEB_ORIGIN || '').trim();
+  if (!origin || !configuredOrigin || origin !== configuredOrigin) {
+    return res.status(403).json({error: 'origin_not_allowed'});
+  }
+  if (!req.is('application/json')) return res.status(415).json({error: 'invalid_input'});
+  const now = Date.now();
+  const client = String(req.ip || '').slice(0, 100);
+  const recent = imageWriteAttempts.get(client) || [];
+  const active = recent.filter(time => now - time < 60000);
+  if (active.length >= 30) return res.status(429).json({error: 'rate_limited'});
+  active.push(now);
+  imageWriteAttempts.set(client, active);
+  if (imageWriteAttempts.size > 2000) {
+    for (const [key, times] of imageWriteAttempts) {
+      if (!times.some(time => now - time < 60000)) imageWriteAttempts.delete(key);
+    }
+  }
+
+  const id = req.body?.shikimori_id;
+  const banner = validKitsuBannerUrl(req.body?.banner_url);
+  if (!Number.isSafeInteger(id) || id <= 0 || !banner) {
+    return res.status(400).json({error: 'invalid_image'});
+  }
+  try {
+    await pool.query(`
+      INSERT INTO public.anime_images (shikimori_id, banner_url, updated_at)
+      VALUES ($1, $2, now())
+      ON CONFLICT (shikimori_id) DO UPDATE
+      SET banner_url = EXCLUDED.banner_url, updated_at = EXCLUDED.updated_at
+    `, [id, banner]);
+    return res.status(204).end();
+  } catch (error) {
+    console.error('Anime image save:', error.code || 'unknown');
+    return res.status(502).json({error: 'anime_images_unavailable'});
+  }
+});
+
 app.get('/api/anime-images', async (req, res) => {
   if (!requireConfig(res)) return;
   const raw = req.query.ids;
@@ -1160,9 +1219,9 @@ app.get('/api/catalog', async (req, res) => {
     // Быстро отдаём источник, который уже ответил; обновление каталога
     // и карточек PostgreSQL идёт параллельно в фоне.
     void persistCatalog(rawPath, data).catch(error => console.error('Catalog background save error:', error));
-    return res.json(fresh ? cached.payload : data);
+    return res.json(data);
   }
-  if (cached) {
+  if (cached && isTransientShikimoriError(shikiResult.reason)) {
     res.set('X-Cache', 'STALE');
     return res.json(cached.payload);
   }
@@ -1187,6 +1246,13 @@ app.get('/api/shikimori-metadata', async (req, res) => {
   }
   const ids = [...new Set(raw.split(','))];
   const query = 'query ($ids: String!, $limit: Int!) { animes(ids: $ids, limit: $limit) { id rating genres { id name russian } poster { mainUrl originalUrl previewUrl } } }';
+  const cacheKey = 'metadata:' + ids.slice().sort((a, b) => Number(a) - Number(b)).join(',');
+  let cached = null;
+  try {
+    cached = await readCatalogPage(cacheKey);
+  } catch (error) {
+    console.warn('Shikimori metadata cache read:', error.code || error.name);
+  }
   try {
     const upstream = await fetch(`${SHIKIMORI_API}/graphql`, {
       method:'POST', redirect:'error', signal:AbortSignal.timeout(5500),
@@ -1197,10 +1263,17 @@ app.get('/api/shikimori-metadata', async (req, res) => {
     const rows = (await upstream.json())?.data?.animes;
     if (!Array.isArray(rows)) throw new Error('Invalid metadata');
     const selected = new Set(ids);
-    res.set('Cache-Control','public, max-age=300');
-    return res.json({data:{animes:rows.filter(row => selected.has(String(row?.id)))}});
+    const payload = {data:{animes:rows.filter(row => selected.has(String(row?.id)))}};
+    void saveCatalogPage(cacheKey, payload).catch(error =>
+      console.warn('Shikimori metadata cache save:', error.code || error.name));
+    res.set('Cache-Control','public, max-age=60');
+    return res.json(payload);
   } catch (error) {
     console.warn('Shikimori metadata:', error.name);
+    if (cached && isTransientShikimoriError(error) && cached.payload && Array.isArray(cached.payload?.data?.animes)) {
+      res.set('X-Cache','STALE');
+      return res.json(cached.payload);
+    }
     return res.status(502).json({error:'shikimori_metadata_unavailable'});
   }
 });
