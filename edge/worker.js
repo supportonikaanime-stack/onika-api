@@ -159,7 +159,7 @@ async function animeVostSearch(request){
  return animeVostApi(request,"search",{name:q});
 }
 async function animeVostPlaylist(request,id){
- if(!/^[1-9]\\d{0,9}$/.test(id))return jsonError(400,"invalid_release");
+ if(!/^[1-9]\d{0,9}$/.test(id))return jsonError(400,"invalid_release");
  return animeVostApi(request,"playlist",{id});
 }
 async function aniLibertySearch(request){
