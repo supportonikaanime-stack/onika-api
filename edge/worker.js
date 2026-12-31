@@ -158,6 +158,63 @@ async function aniLibertyRelease(request,key){
  return aniLibertyApi(request,"/anime/releases/"+encodeURIComponent(key));
 }
 
+
+const DREAMERSCAST_ORIGIN="https://dreamerscast.com";
+async function dreamerscastSearch(request){
+ if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
+ const query=(new URL(request.url).searchParams.get("query")||"").trim();
+ if(query.length<2||query.length>160)return jsonError(400,"invalid_query");
+ const target=new URL("/",DREAMERSCAST_ORIGIN);
+ target.searchParams.set("search",query);
+ target.searchParams.set("status","");
+ target.searchParams.set("pageSize","30");
+ target.searchParams.set("pageNumber","1");
+ try{
+  const response=await fetch(target,{headers:{Accept:"application/json, text/plain, */*","X-Requested-With":"XMLHttpRequest","User-Agent":"Mozilla/5.0 OnikaAnime/1.0"},redirect:"follow",signal:AbortSignal.timeout(12000)});
+  if(!response.ok){await response.body?.cancel();return jsonError(502,"dreamerscast_search_upstream_error");}
+  const payload=await response.json();
+  if(!payload||!Array.isArray(payload.releases))return jsonError(502,"dreamerscast_invalid_search_response");
+  const releases=payload.releases.slice(0,40).filter(r=>r&&typeof r.url==="string"&&r.url.startsWith("/")&&!r.url.startsWith("//")).map(r=>({
+   id:r.url,
+   url:r.url,
+   russian:String(r.russian||"").slice(0,300),
+   original:String(r.original||"").slice(0,300),
+   season:String(r.season||"").slice(0,100),
+   dateissue:String(r.dateissue||"").slice(0,40),
+   series:Number(r.series)||0,
+   currentSeries:Number(r.currentSeries)||0
+  }));
+  return Response.json({releases},{headers:{"cache-control":"public, max-age=60","x-content-type-options":"nosniff"}});
+ }catch(error){console.warn("DreamersCast search failed",error?.name||"Error");return jsonError(502,"dreamerscast_unavailable");}
+}
+async function dreamerscastEpisodes(request,releasePath){
+ if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
+ if(typeof releasePath!=="string"||!/^\/[a-zA-Z0-9/_-]{1,240}\.html$/.test(releasePath))return jsonError(400,"invalid_release_path");
+ const target=new URL(releasePath,DREAMERSCAST_ORIGIN);
+ if(target.origin!==DREAMERSCAST_ORIGIN)return jsonError(400,"invalid_release_path");
+ try{
+  const response=await fetch(target,{headers:{Accept:"text/html,application/xhtml+xml","User-Agent":"Mozilla/5.0 OnikaAnime/1.0"},redirect:"follow",signal:AbortSignal.timeout(12000)});
+  if(!response.ok){await response.body?.cancel();return jsonError(502,"dreamerscast_release_upstream_error");}
+  const html=await response.text();
+  if(html.length>3_000_000)return jsonError(502,"dreamerscast_release_too_large");
+  const match=html.match(/atob\(\s*["']([A-Za-z0-9+/=]{8,2000000})["']\s*\)\s*\.split\(\s*["']\|\|\|\|["']\s*\)/);
+  if(!match)return jsonError(404,"dreamerscast_playlist_not_found");
+  let decoded;
+  try{const binary=atob(match[1]);const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));decoded=new TextDecoder().decode(bytes);}catch{return jsonError(502,"dreamerscast_playlist_decode_failed");}
+  const episodes=decoded.split("||||").map((raw,index)=>{
+   const value=raw.trim();if(!value)return null;
+   let url;try{url=new URL(value,DREAMERSCAST_ORIGIN);}catch{return null;}
+   if(url.protocol!=="https:"||url.username||url.password)return null;
+   const isHls=/\.m3u8(?:[?#]|$)/i.test(url.href);
+   const isMp4=/\.mp4(?:[?#]|$)/i.test(url.href);
+   if(!isHls&&!isMp4)return null;
+   return {ordinal:index+1,title:"Серия "+(index+1),...(isHls?{hls_1080:url.href}:{mp4_720:url.href})};
+  }).filter(Boolean);
+  if(!episodes.length)return jsonError(404,"dreamerscast_no_playable_episodes");
+  return Response.json({episodes},{headers:{"cache-control":"public, max-age=60","x-content-type-options":"nosniff"}});
+ }catch(error){console.warn("DreamersCast release failed",error?.name||"Error");return jsonError(502,"dreamerscast_unavailable");}
+}
+
 async function homeApi(request,ctx){
  if(request.method!=="GET"&&request.method!=="HEAD")return homeJson({error:"method_not_allowed"},405,request,{allow:"GET, HEAD, OPTIONS"});
  const targets={
@@ -394,6 +451,12 @@ export default{async fetch(request,env,ctx){
  if(incoming.pathname.startsWith("/api/animevost/release/")){
   const id=incoming.pathname.slice("/api/animevost/release/".length);
   const r=await animeVostPlaylist(request,id);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);
+ }
+
+ if(incoming.pathname==="/api/dreamerscast/search"){const r=await dreamerscastSearch(request);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
+ if(incoming.pathname==="/api/dreamerscast/episodes"){
+  const releasePath=incoming.searchParams.get("path")||"";
+  const r=await dreamerscastEpisodes(request,releasePath);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);
  }
  if(incoming.pathname==="/api/yummy/search"){const r=await yummySearch(request,env);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
  if(incoming.pathname.startsWith("/api/yummy/anime/")){
