@@ -186,3 +186,43 @@ test("returns a clear error when the calendar is unavailable and no cache exists
  const r=await worker.fetch(new Request("https://edge.example/api/calendar"),env,ctx);
  assert.equal(r.status,502);assert.deepEqual(await r.json(),{error:"calendar_unavailable"});
 });
+
+
+test("YummyAnime search uses the server-side application secret and fixed upstream", async (t) => {
+ const originalFetch=globalThis.fetch;
+ let target,headers;
+ globalThis.fetch=async (url,options)=>{target=String(url);headers=new Headers(options.headers);return Response.json({response:[{anime_id:339,title:"Test anime"}]});};
+ t.after(()=>{globalThis.fetch=originalFetch;});
+ const request=new Request("https://edge.example/api/yummy/search?q=monolog",{headers:{Origin:"https://feature-yummyanime-provider.onika-progress-debug.pages.dev"}});
+ const response=await worker.fetch(request,{YUMMY_APPLICATION:"test-secret"},context());
+ assert.equal(response.status,200);
+ assert.equal(new URL(target).origin,"https://api.yani.tv");
+ assert.equal(new URL(target).pathname,"/anime");
+ assert.equal(new URL(target).searchParams.get("q"),"monolog");
+ assert.equal(headers.get("X-Application"),"test-secret");
+ assert.equal(headers.get("Lang"),"ru");
+ assert.equal(response.headers.get("Access-Control-Allow-Origin"),"https://feature-yummyanime-provider.onika-progress-debug.pages.dev");
+});
+
+test("YummyAnime videos validates ids and returns upstream data", async (t) => {
+ const originalFetch=globalThis.fetch;
+ let target;
+ globalThis.fetch=async url=>{target=String(url);return Response.json({response:[{number:"1",iframe_url:"https://video.example/embed",data:{dubbing:"Test"}}]});};
+ t.after(()=>{globalThis.fetch=originalFetch;});
+ const invalid=await worker.fetch(new Request("https://edge.example/api/yummy/anime/0/videos"),{YUMMY_APPLICATION:"test-secret"},context());
+ assert.equal(invalid.status,400);
+ const response=await worker.fetch(new Request("https://edge.example/api/yummy/anime/339/videos"),{YUMMY_APPLICATION:"test-secret"},context());
+ assert.equal(response.status,200);
+ assert.equal(new URL(target).pathname,"/anime/339/videos");
+ const body=await response.json();
+ assert.equal(body.response[0].data.dubbing,"Test");
+});
+
+test("YummyAnime reports missing server secret without contacting upstream", async (t) => {
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=async()=>{throw new Error("should not be called");};
+ t.after(()=>{globalThis.fetch=originalFetch;});
+ const response=await worker.fetch(new Request("https://edge.example/api/yummy/search?q=test"),{},context());
+ assert.equal(response.status,503);
+ assert.equal((await response.json()).error,"yummy_not_configured");
+});
