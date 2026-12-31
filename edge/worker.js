@@ -170,8 +170,17 @@ async function dreamerscastSearch(request){
  target.searchParams.set("pageSize","16");
  target.searchParams.set("pageNumber","1");
  try{
-  const response=await fetch(target,{headers:{Accept:"application/json, text/plain, */*","X-Requested-With":"XMLHttpRequest","User-Agent":"Mozilla/5.0 OnikaAnime/1.0"},redirect:"follow",signal:AbortSignal.timeout(12000)});
-  if(!response.ok){await response.body?.cancel();return jsonError(502,"dreamerscast_search_upstream_error");}
+  const response=await fetch(target,{headers:{
+   Accept:"application/json, text/javascript, */*; q=0.01",
+   "Accept-Language":"ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+   "X-Requested-With":"XMLHttpRequest",
+   Referer:DREAMERSCAST_ORIGIN+"/",
+   Origin:DREAMERSCAST_ORIGIN,
+   "User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  },redirect:"follow",signal:AbortSignal.timeout(12000)});
+  if(!response.ok){const status=response.status;const contentType=response.headers.get("content-type")||"";await response.body?.cancel();console.warn("DreamersCast search upstream HTTP",status,contentType);return jsonError(502,"dreamerscast_search_upstream_error");}
+  const contentType=response.headers.get("content-type")||"";
+  if(!contentType.toLowerCase().includes("json")){await response.body?.cancel();console.warn("DreamersCast search returned non-JSON",contentType);return jsonError(502,"dreamerscast_non_json_response");}
   const payload=await response.json();
   if(!payload||!Array.isArray(payload.releases))return jsonError(502,"dreamerscast_invalid_search_response");
   const releases=payload.releases.slice(0,40).filter(r=>r&&typeof r.url==="string"&&r.url.startsWith("/")&&!r.url.startsWith("//")).map(r=>({
