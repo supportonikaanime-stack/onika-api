@@ -263,11 +263,27 @@ test("searches DreamersCast with the site's form-encoded POST contract",async t=
  assert.equal(requested.method,"POST");
  assert.equal(requested.headers.get("content-type"),"application/x-www-form-urlencoded; charset=UTF-8");
  assert.equal(requested.headers.get("x-requested-with"),"XMLHttpRequest");
- assert.equal(requested.body,"search=Test&status=&pageSize=16&pageNumber=1");
+ assert.equal(requested.body,"search=Test&seasons=&type=&dateissue=&agelimits=&genres=&team=&status=&pageSize=16&pageNumber=1");
  assert.equal(body.releases[0].id,"/home/release/123-test");
  assert.equal(body.releases[0].currentSeries,12);
 });
 
+test("loads DreamersCast releases using the current /home/release/<slug> route",async t=>{
+ const oldFetch=globalThis.fetch;let requested="";
+ globalThis.fetch=async url=>{
+  requested=String(url);
+  const playlist=Buffer.from("https://cdn.example.test/episode-1.m3u8").toString("base64");
+  return new Response(`<script>atob("${playlist}").split("||||")</script>`,{status:200,headers:{"content-type":"text/html; charset=utf-8"}});
+ };
+ t.after(()=>globalThis.fetch=oldFetch);
+ const path="/home/release/604-kusuriya-no-hitorigoto-3";
+ const r=await worker.fetch(new Request("https://edge.example/api/dreamerscast/episodes?path="+encodeURIComponent(path)),env,ctx);
+ const body=await r.json();
+ assert.equal(r.status,200);
+ assert.equal(requested,"https://dreamerscast.com"+path);
+ assert.equal(body.episodes.length,1);
+ assert.equal(body.episodes[0].hls_1080,"https://cdn.example.test/episode-1.m3u8");
+});
 test("routes AnimeVost search and playlist as form-encoded POST requests",async t=>{
  const oldFetch=globalThis.fetch;const calls=[];
  globalThis.fetch=async(url,init)=>{calls.push({url:String(url),method:init.method,body:await new Response(init.body).text(),type:new Headers(init.headers).get("content-type")});return Response.json({data:[{id:7}]});};
