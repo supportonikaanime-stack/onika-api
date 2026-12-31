@@ -96,7 +96,7 @@ async function yummySearch(request,env){
  return yummyApi(request,env,"/anime?q="+encodeURIComponent(q)+"&offset=0&limit=20");
 }
 async function yummyVideos(request,env,id){
- if(!/^[1-9]\\d{0,9}$/.test(id))return jsonError(400,"invalid_anime_id");
+ if(!/^[1-9]\d{0,9}$/.test(id))return jsonError(400,"invalid_anime_id");
  return yummyApi(request,env,"/anime/"+id+"/videos");
 }
 
