@@ -226,3 +226,43 @@ test("YummyAnime reports missing server secret without contacting upstream", asy
  assert.equal(response.status,503);
  assert.equal((await response.json()).error,"yummy_not_configured");
 });
+
+
+test("routes AniLiberty search through the primary API and mirror fallback",async t=>{
+ const oldFetch=globalThis.fetch;const calls=[];
+ globalThis.fetch=async url=>{
+  calls.push(String(url));
+  if(calls.length===1)throw new Error("primary network unavailable");
+  return Response.json([{id:"release-1",name:"Test release"}]);
+ };
+ t.after(()=>globalThis.fetch=oldFetch);
+ const r=await worker.fetch(new Request("https://edge.example/api/aniliberty/search?query=Test",{headers:{Origin:"https://supportonikaanime-stack.github.io"}}),env,ctx);
+ const body=await r.json();
+ assert.equal(r.status,200);assert.equal(r.headers.get("access-control-allow-origin"),"https://supportonikaanime-stack.github.io");
+ assert.equal(calls.length,2);assert.ok(calls[0].startsWith("https://anilibria.top/api/v1/"));
+ assert.ok(calls[1].startsWith("https://api.anilibria.app/api/v1/"));
+ assert.equal(body[0].id,"release-1");
+});
+test("routes AniLiberty release details through the edge API",async t=>{
+ const oldFetch=globalThis.fetch;let target="";
+ globalThis.fetch=async url=>{target=String(url);return Response.json({data:{id:"release-2",episodes:[]}});};
+ t.after(()=>globalThis.fetch=oldFetch);
+ const r=await worker.fetch(new Request("https://edge.example/api/aniliberty/release/release-2"),env,ctx);
+ assert.equal(r.status,200);assert.equal(target,"https://anilibria.top/api/v1/anime/releases/release-2");
+});
+test("routes AnimeVost search and playlist as form-encoded POST requests",async t=>{
+ const oldFetch=globalThis.fetch;const calls=[];
+ globalThis.fetch=async(url,init)=>{calls.push({url:String(url),method:init.method,body:await new Response(init.body).text(),type:new Headers(init.headers).get("content-type")});return Response.json({data:[{id:7}]});};
+ t.after(()=>globalThis.fetch=oldFetch);
+ const search=await worker.fetch(new Request("https://edge.example/api/animevost/search?query=Death%20Note"),env,ctx);
+ const playlist=await worker.fetch(new Request("https://edge.example/api/animevost/release/7"),env,ctx);
+ assert.equal(search.status,200);assert.equal(playlist.status,200);assert.equal(calls.length,2);
+ assert.equal(calls[0].url,"https://api.animevost.org/v1/search");assert.equal(calls[0].method,"POST");assert.equal(calls[0].body,"name=Death+Note");
+ assert.equal(calls[1].url,"https://api.animevost.org/v1/playlist");assert.equal(calls[1].body,"id=7");
+ assert.equal(calls[0].type,"application/x-www-form-urlencoded");
+});
+test("rejects malformed AnimeVost IDs without an upstream request",async t=>{
+ const oldFetch=globalThis.fetch;let called=false;globalThis.fetch=async()=>{called=true;return Response.json({});};t.after(()=>globalThis.fetch=oldFetch);
+ const r=await worker.fetch(new Request("https://edge.example/api/animevost/release/not-a-number"),env,ctx);
+ assert.notEqual(r.status,200);assert.equal(called,false);
+});
