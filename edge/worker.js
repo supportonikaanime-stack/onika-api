@@ -165,7 +165,7 @@ async function dreamerscastSearch(request){
  const query=(new URL(request.url).searchParams.get("query")||"").trim();
  if(query.length<2||query.length>160)return jsonError(400,"invalid_query");
  const target=new URL("/",DREAMERSCAST_ORIGIN);
- const body=new URLSearchParams({search:query,status:"",pageSize:"16",pageNumber:"1"});
+ const body=new URLSearchParams({search:query,seasons:"",type:"",dateissue:"",agelimits:"",genres:"",team:"",status:"",pageSize:"16",pageNumber:"1"});
  try{
   const response=await fetch(target,{method:"POST",headers:{
    Accept:"application/json, text/javascript, */*; q=0.01",
@@ -196,7 +196,7 @@ async function dreamerscastSearch(request){
 }
 async function dreamerscastEpisodes(request,releasePath){
  if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
- if(typeof releasePath!=="string"||!/^\/[a-zA-Z0-9/_-]{1,240}\.html$/.test(releasePath))return jsonError(400,"invalid_release_path");
+ if(typeof releasePath!=="string"||!/^\/(?:home\/release\/[a-zA-Z0-9_-]{1,220}|[a-zA-Z0-9/_-]{1,240}\.html)$/.test(releasePath))return jsonError(400,"invalid_release_path");
  const target=new URL(releasePath,DREAMERSCAST_ORIGIN);
  if(target.origin!==DREAMERSCAST_ORIGIN)return jsonError(400,"invalid_release_path");
  try{
