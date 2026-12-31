@@ -178,9 +178,24 @@ async function dreamerscastSearch(request){
   },body,redirect:"follow",signal:AbortSignal.timeout(12000)});
   if(!response.ok){const status=response.status;const contentType=response.headers.get("content-type")||"";await response.body?.cancel();console.warn("DreamersCast search upstream HTTP",status,contentType);return jsonError(502,"dreamerscast_search_upstream_error");}
   const contentType=response.headers.get("content-type")||"";
-  if(!contentType.toLowerCase().includes("json")){await response.body?.cancel();console.warn("DreamersCast search returned non-JSON",contentType);return jsonError(502,"dreamerscast_non_json_response");}
-  const payload=await response.json();
-  if(!payload||!Array.isArray(payload.releases))return jsonError(502,"dreamerscast_invalid_search_response");
+  const upstreamStatus=response.status;
+  const raw=await response.text();
+  if(!contentType.toLowerCase().includes("json")){
+   console.warn("DreamersCast search returned non-JSON",{upstreamStatus,contentType,bodyPreview:raw.slice(0,800)});
+   return jsonError(502,"dreamerscast_non_json_response");
+  }
+  let payload;
+  try{payload=JSON.parse(raw);}catch{
+   console.warn("DreamersCast search returned invalid JSON",{upstreamStatus,contentType,bodyPreview:raw.slice(0,800)});
+   return jsonError(502,"dreamerscast_invalid_search_response");
+  }
+  if(!payload||!Array.isArray(payload.releases)){
+   console.warn("DreamersCast search unexpected JSON shape",{upstreamStatus,contentType,topLevelKeys:payload&&typeof payload==="object"?Object.keys(payload).slice(0,30):[],bodyPreview:raw.slice(0,1200)});
+   return jsonError(502,"dreamerscast_invalid_search_response");
+  }
+  if(payload.releases.length===0){
+   console.warn("DreamersCast search empty upstream result",{upstreamStatus,contentType,topLevelKeys:Object.keys(payload).slice(0,30),bodyPreview:raw.slice(0,1200)});
+  }
   const releases=payload.releases.slice(0,40).filter(r=>r&&typeof r.url==="string"&&r.url.startsWith("/")&&!r.url.startsWith("//")).map(r=>({
    id:r.url,
    url:r.url,
