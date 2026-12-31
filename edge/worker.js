@@ -191,6 +191,12 @@ async function dreamerscastSearch(request){
    series:Number(r.series)||0,
    currentSeries:Number(r.currentSeries)||0
   }));
+  console.info("DreamersCast search parsed",{
+   query,
+   upstreamCount:payload.releases.length,
+   acceptedCount:releases.length,
+   sample:releases.slice(0,5).map(r=>({russian:r.russian,original:r.original,season:r.season,url:r.url}))
+  });
   return Response.json({releases},{headers:{"cache-control":"public, max-age=60","x-content-type-options":"nosniff"}});
  }catch(error){console.warn("DreamersCast search failed",error?.name||"Error");return jsonError(502,"dreamerscast_unavailable");}
 }
