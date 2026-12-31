@@ -121,7 +121,7 @@ async function aniLibertyApi(request,path){
  let lastError=null;
  for(const base of ANILIBERTY_BASES){
   try{
-   const target=new URL(path,base);
+   const target=new URL("/api/v1"+path,base);
    const response=await fetch(target,{headers:{Accept:"application/json","User-Agent":"OnikaAnime/2.0"},redirect:"follow",signal:AbortSignal.timeout(9000)});
    if(response.ok){
     const raw=await response.text();
