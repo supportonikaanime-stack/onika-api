@@ -327,7 +327,7 @@ export default{async fetch(request,env,ctx){
  }
  if(!ALLOWED_METHODS.has(method))return withCors(jsonError(405,"method_not_allowed"),request);
  if(incoming.pathname==="/api/yummy/search"){const r=await yummySearch(request,env);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
- const yummyVideosMatch=/^\\/api\\/yummy\\/anime\\/([1-9]\\d{0,9})\\/videos$/.exec(incoming.pathname);
+ const yummyVideosMatch=/^\/api\/yummy\/anime\/([1-9]\d{0,9})\/videos$/.exec(incoming.pathname);
  if(yummyVideosMatch){const r=await yummyVideos(request,env,yummyVideosMatch[1]);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
  if(incoming.pathname==="/api/home"){const r=await homeApi(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}
  if(incoming.pathname==="/api/calendar"){const r=await calendarApi(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}
