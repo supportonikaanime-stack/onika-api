@@ -93,7 +93,7 @@ async function yummyApi(request,env,path){
 async function yummySearch(request,env){
  const q=(new URL(request.url).searchParams.get("q")||"").trim();
  if(q.length<2||q.length>120)return jsonError(400,"invalid_query");
- return yummyApi(request,env,"/anime?q="+encodeURIComponent(q)+"&offset=0&limit=20");
+ return yummyApi(request,env,"/search?q="+encodeURIComponent(q)+"&offset=0&limit=20");
 }
 async function yummyVideos(request,env,id){
  if(!/^[1-9]\d{0,9}$/.test(id))return jsonError(400,"invalid_anime_id");
