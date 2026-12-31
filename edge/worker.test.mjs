@@ -197,7 +197,7 @@ test("YummyAnime search uses the server-side application secret and fixed upstre
  const response=await worker.fetch(request,{...env,YUMMY_APPLICATION:"test-secret"},ctx);
  assert.equal(response.status,200);
  assert.equal(new URL(target).origin,"https://api.yani.tv");
- assert.equal(new URL(target).pathname,"/anime");
+ assert.equal(new URL(target).pathname,"/search");
  assert.equal(new URL(target).searchParams.get("q"),"monolog");
  assert.equal(headers.get("X-Application"),"test-secret");
  assert.equal(headers.get("Lang"),"ru");
