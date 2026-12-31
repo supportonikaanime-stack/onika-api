@@ -247,15 +247,19 @@ async function homeApi(request,ctx){
  if(request.method!=="GET"&&request.method!=="HEAD")return homeJson({error:"method_not_allowed"},405,request,{allow:"GET, HEAD, OPTIONS"});
  const targets={
   hero:shikimoriUrl({limit:30,page:1,order:"popularity"}),
-  seasonal:shikimoriUrl({season:seasonNow(),limit:6,page:1,order:"popularity"}),
-  popular:shikimoriUrl({limit:6,page:1,order:"ranked"}),
+  // The seasonal shelf is for shows currently airing, not titles merely announced for the season.
+  seasonal:shikimoriUrl({season:seasonNow(),status:"ongoing",limit:6,page:1,order:"popularity"}),
+  // Fetch extra ranked entries so removing announcements still leaves a full popular shelf.
+  popular:shikimoriUrl({limit:18,page:1,order:"ranked"}),
+  // Announced titles belong only in the dedicated upcoming shelf.
   upcoming:shikimoriUrl({status:"anons",limit:6,page:1,order:"popularity"})
  };
  const names=Object.keys(targets),settled=await Promise.allSettled(names.map(n=>cachedShikimoriList(targets[n],request,ctx)));
  const lists={},errors=[],cache={};
  settled.forEach((r,i)=>{const n=names[i];if(r.status==="fulfilled"){lists[n]=r.value.data;cache[n]=r.value.cache;}else{lists[n]=[];errors.push(n);}});
  if(errors.length===names.length)return homeJson({error:"home_catalog_unavailable",sections:errors},502,request);
- return homeJson({hero:shuffled(lists.hero,5),seasonal:lists.seasonal,popular:lists.popular,upcoming:lists.upcoming,errors,cache,source:"shikimori"},200,request,{"X-Onika-Home-API":"1"});
+ const popular=lists.popular.filter(anime=>String(anime?.status||"").toLowerCase()!=="anons").slice(0,6);
+ return homeJson({hero:shuffled(lists.hero,5),seasonal:lists.seasonal,popular,upcoming:lists.upcoming,errors,cache,source:"shikimori"},200,request,{"X-Onika-Home-API":"1"});
 }
 async function anilistCalendar(request,ctx){
  const from=Math.floor(Date.now()/60000)*60;
