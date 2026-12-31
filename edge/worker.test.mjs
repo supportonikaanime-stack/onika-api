@@ -250,6 +250,24 @@ test("routes AniLiberty release details through the edge API",async t=>{
  const r=await worker.fetch(new Request("https://edge.example/api/aniliberty/release/release-2"),env,ctx);
  assert.equal(r.status,200);assert.equal(target,"https://anilibria.top/api/v1/anime/releases/release-2");
 });
+test("searches DreamersCast with the site's form-encoded POST contract",async t=>{
+ const oldFetch=globalThis.fetch;let requested;
+ globalThis.fetch=async(url,init)=>{
+  requested={url:String(url),method:init.method,body:await new Response(init.body).text(),headers:new Headers(init.headers)};
+  return Response.json({releases:[{url:"/home/release/123-test",russian:"Тест",original:"Test",series:12,currentSeries:12}]});
+ };
+ t.after(()=>globalThis.fetch=oldFetch);
+ const r=await worker.fetch(new Request("https://edge.example/api/dreamerscast/search?query=Test"),env,ctx);
+ const body=await r.json();
+ assert.equal(r.status,200);assert.equal(requested.url,"https://dreamerscast.com/");
+ assert.equal(requested.method,"POST");
+ assert.equal(requested.headers.get("content-type"),"application/x-www-form-urlencoded; charset=UTF-8");
+ assert.equal(requested.headers.get("x-requested-with"),"XMLHttpRequest");
+ assert.equal(requested.body,"search=Test&status=&pageSize=16&pageNumber=1");
+ assert.equal(body.releases[0].id,"/home/release/123-test");
+ assert.equal(body.releases[0].currentSeries,12);
+});
+
 test("routes AnimeVost search and playlist as form-encoded POST requests",async t=>{
  const oldFetch=globalThis.fetch;const calls=[];
  globalThis.fetch=async(url,init)=>{calls.push({url:String(url),method:init.method,body:await new Response(init.body).text(),type:new Headers(init.headers).get("content-type")});return Response.json({data:[{id:7}]});};
