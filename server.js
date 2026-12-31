@@ -1192,7 +1192,7 @@ async function sendAnimeVostJson(endpoint, fields, res) {
       },
       body: new URLSearchParams(fields).toString(),
       redirect: 'error',
-      signal: AbortSignal.timeout(5000)
+      signal: AbortSignal.timeout(12000)
     });
     if (!upstream.ok) {
       await upstream.body?.cancel();
