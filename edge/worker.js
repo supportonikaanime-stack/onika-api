@@ -167,7 +167,7 @@ async function dreamerscastSearch(request){
  const target=new URL("/",DREAMERSCAST_ORIGIN);
  target.searchParams.set("search",query);
  target.searchParams.set("status","");
- target.searchParams.set("pageSize","30");
+ target.searchParams.set("pageSize","16");
  target.searchParams.set("pageNumber","1");
  try{
   const response=await fetch(target,{headers:{Accept:"application/json, text/plain, */*","X-Requested-With":"XMLHttpRequest","User-Agent":"Mozilla/5.0 OnikaAnime/1.0"},redirect:"follow",signal:AbortSignal.timeout(12000)});
