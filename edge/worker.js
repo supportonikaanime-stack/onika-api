@@ -100,6 +100,78 @@ async function yummyVideos(request,env,id){
  return yummyApi(request,env,"/anime/"+id+"/videos");
 }
 
+
+const ANILIBERTY_BASES=["https://anilibria.top/api/v1","https://api.anilibria.app/api/v1"];
+async function providerJson(url,init={},timeoutMs=10000){
+ let lastError=null;
+ for(const base of [url]){
+  try{
+   const response=await fetch(base,{...init,redirect:"follow",signal:AbortSignal.timeout(timeoutMs)});
+   if(response.ok)return response;
+   const status=response.status;await response.body?.cancel();
+   if(status===404)throw Object.assign(new Error("not_found"),{status});
+   lastError=Object.assign(new Error("upstream_http_"+status),{status});
+   if(!TRANSIENT.has(status))break;
+  }catch(error){lastError=error;if(error?.status===404)break;}
+ }
+ throw lastError||new Error("upstream_unavailable");
+}
+async function aniLibertyApi(request,path){
+ if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
+ let lastError=null;
+ for(const base of ANILIBERTY_BASES){
+  try{
+   const target=new URL(path,base);
+   const response=await fetch(target,{headers:{Accept:"application/json","User-Agent":"OnikaAnime/2.0"},redirect:"follow",signal:AbortSignal.timeout(9000)});
+   if(response.ok){
+    const raw=await response.text();
+    if(raw.length>4_000_000)return jsonError(502,"aniliberty_response_too_large");
+    let payload;try{payload=JSON.parse(raw);}catch{return jsonError(502,"aniliberty_invalid_response");}
+    return new Response(JSON.stringify(payload),{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+   }
+   const status=response.status;await response.body?.cancel();
+   if(status===404)return jsonError(404,"release_not_found");
+   lastError=new Error("AniLiberty HTTP "+status);
+   if(!TRANSIENT.has(status))break;
+  }catch(error){lastError=error;}
+ }
+ console.warn("AniLiberty upstream failed",lastError?.name||"Error");
+ return jsonError(502,"aniliberty_unavailable");
+}
+async function animeVostApi(request,endpoint,fields){
+ if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
+ const body=new URLSearchParams(fields).toString();
+ try{
+  const response=await fetch("https://api.animevost.org/v1/"+endpoint,{
+   method:"POST",headers:{Accept:"application/json","Content-Type":"application/x-www-form-urlencoded"},
+   body,redirect:"follow",signal:AbortSignal.timeout(12000)
+  });
+  if(!response.ok){const status=response.status;await response.body?.cancel();return jsonError(status===404?404:status===429?429:502,"animevost_upstream_error");}
+  const raw=await response.text();
+  if(raw.length>2_000_000)return jsonError(502,"animevost_response_too_large");
+  let payload;try{payload=JSON.parse(raw);}catch{return jsonError(502,"animevost_invalid_response");}
+  return new Response(JSON.stringify(payload),{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+ }catch(error){console.warn("AnimeVost upstream failed",error?.name||"Error");return jsonError(502,"animevost_unavailable");}
+}
+async function animeVostSearch(request){
+ const q=(new URL(request.url).searchParams.get("query")||"").trim();
+ if(q.length<2||q.length>160)return jsonError(400,"invalid_query");
+ return animeVostApi(request,"search",{name:q});
+}
+async function animeVostPlaylist(request,id){
+ if(!/^[1-9]\\d{0,9}$/.test(id))return jsonError(400,"invalid_release");
+ return animeVostApi(request,"playlist",{id});
+}
+async function aniLibertySearch(request){
+ const q=(new URL(request.url).searchParams.get("query")||"").trim();
+ if(!q||q.length>256)return jsonError(400,"invalid_query");
+ return aniLibertyApi(request,"/app/search/releases?"+new URLSearchParams({query:q}));
+}
+async function aniLibertyRelease(request,key){
+ if(!/^[a-zA-Z0-9_-]{1,128}$/.test(key))return jsonError(400,"invalid_release");
+ return aniLibertyApi(request,"/anime/releases/"+encodeURIComponent(key));
+}
+
 async function homeApi(request,ctx){
  if(request.method!=="GET"&&request.method!=="HEAD")return homeJson({error:"method_not_allowed"},405,request,{allow:"GET, HEAD, OPTIONS"});
  const targets={
@@ -326,6 +398,17 @@ export default{async fetch(request,env,ctx){
   return new Response(null,{status:204,headers:{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"GET, HEAD, POST, OPTIONS","Access-Control-Allow-Headers":"Accept, Authorization, Content-Type","Access-Control-Max-Age":"86400","Cache-Control":"no-store","Vary":"Origin, Access-Control-Request-Method, Access-Control-Request-Headers"}});
  }
  if(!ALLOWED_METHODS.has(method))return withCors(jsonError(405,"method_not_allowed"),request);
+
+ if(incoming.pathname==="/api/aniliberty/search"){const r=await aniLibertySearch(request);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
+ if(incoming.pathname.startsWith("/api/aniliberty/release/")){
+  const key=incoming.pathname.slice("/api/aniliberty/release/".length);
+  const r=await aniLibertyRelease(request,key);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);
+ }
+ if(incoming.pathname==="/api/animevost/search"){const r=await animeVostSearch(request);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
+ if(incoming.pathname.startsWith("/api/animevost/release/")){
+  const id=incoming.pathname.slice("/api/animevost/release/".length);
+  const r=await animeVostPlaylist(request,id);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);
+ }
  if(incoming.pathname==="/api/yummy/search"){const r=await yummySearch(request,env);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
  if(incoming.pathname.startsWith("/api/yummy/anime/")){
   const yummyVideosMatch=/^\/api\/yummy\/anime\/([1-9]\d{0,9})\/videos$/.exec(incoming.pathname);
