@@ -263,6 +263,6 @@ test("routes AnimeVost search and playlist as form-encoded POST requests",async 
 });
 test("rejects malformed AnimeVost IDs without an upstream request",async t=>{
  const oldFetch=globalThis.fetch;let called=false;globalThis.fetch=async()=>{called=true;return Response.json({});};t.after(()=>globalThis.fetch=oldFetch);
- const r=await worker.fetch(new Request("https://edge.example/api/animevost/release/../7"),env,ctx);
+ const r=await worker.fetch(new Request("https://edge.example/api/animevost/release/not-a-number"),env,ctx);
  assert.notEqual(r.status,200);assert.equal(called,false);
 });
