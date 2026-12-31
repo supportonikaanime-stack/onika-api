@@ -263,7 +263,7 @@ test("searches DreamersCast with the site's form-encoded POST contract",async t=
  assert.equal(requested.method,"POST");
  assert.equal(requested.headers.get("content-type"),"application/x-www-form-urlencoded; charset=UTF-8");
  assert.equal(requested.headers.get("x-requested-with"),"XMLHttpRequest");
- assert.equal(requested.body,"search=Test&status=&pageSize=16&pageNumber=1");
+ assert.equal(requested.body,"search=Test&seasons=&type=&dateissue=&agelimits=&genres=&team=&status=&pageSize=16&pageNumber=1");
  assert.equal(body.releases[0].id,"/home/release/123-test");
  assert.equal(body.releases[0].currentSeries,12);
 });
