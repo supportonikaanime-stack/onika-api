@@ -102,20 +102,6 @@ async function yummyVideos(request,env,id){
 
 
 const ANILIBERTY_BASES=["https://anilibria.top/api/v1","https://api.anilibria.app/api/v1"];
-async function providerJson(url,init={},timeoutMs=10000){
- let lastError=null;
- for(const base of [url]){
-  try{
-   const response=await fetch(base,{...init,redirect:"follow",signal:AbortSignal.timeout(timeoutMs)});
-   if(response.ok)return response;
-   const status=response.status;await response.body?.cancel();
-   if(status===404)throw Object.assign(new Error("not_found"),{status});
-   lastError=Object.assign(new Error("upstream_http_"+status),{status});
-   if(!TRANSIENT.has(status)&&status!==403)break;
-  }catch(error){lastError=error;if(error?.status===404)break;}
- }
- throw lastError||new Error("upstream_unavailable");
-}
 async function aniLibertyApi(request,path){
  if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
  let lastError=null;
@@ -132,7 +118,7 @@ async function aniLibertyApi(request,path){
    const status=response.status;await response.body?.cancel();
    if(status===404)return jsonError(404,"release_not_found");
    lastError=new Error("AniLiberty HTTP "+status);
-   if(!TRANSIENT.has(status))break;
+   if(!TRANSIENT.has(status)&&status!==403)break;
   }catch(error){lastError=error;}
  }
  console.warn("AniLiberty upstream failed",lastError?.name||"Error");
