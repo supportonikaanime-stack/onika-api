@@ -1,5 +1,5 @@
 const ALLOWED_METHODS=new Set(["GET","HEAD","POST","OPTIONS"]);
-const ALLOWED_ORIGINS=new Set(["https://supportonikaanime-stack.github.io","https://onika-app.support-onikaanime.workers.dev","https://onika-progress-debug.pages.dev","https://722545fd.onika-progress-debug.pages.dev"]);
+const ALLOWED_ORIGINS=new Set(["https://supportonikaanime-stack.github.io","https://onika-app.support-onikaanime.workers.dev","https://onika-progress-debug.pages.dev","https://722545fd.onika-progress-debug.pages.dev","https://feature-yummyanime-provider.onika-progress-debug.pages.dev"]);
 const UPSTREAM_ORIGIN_MAP=new Map([["https://onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://722545fd.onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://onika-app.support-onikaanime.workers.dev","https://supportonikaanime-stack.github.io"]]);
 const ALLOWED_HEADERS=new Set(["accept","authorization","content-type"]);
 const HOP_BY_HOP_HEADERS=["connection","keep-alive","proxy-authenticate","proxy-authorization","te","trailer","transfer-encoding","upgrade"];
@@ -69,6 +69,35 @@ async function kinopoiskSearch(request,env,ctx){
  const response=new Response(JSON.stringify(body),{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"public, max-age=86400","x-content-type-options":"nosniff"}});
  try{ctx.waitUntil(caches.default.put(key,response.clone()));}catch{}
  return response;
+}
+
+const YUMMY_API="https://api.yani.tv";
+async function yummyApi(request,env,path){
+ if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
+ const token=typeof env.YUMMY_APPLICATION==="string"?env.YUMMY_APPLICATION.trim():"";
+ if(!token)return jsonError(503,"yummy_not_configured");
+ const target=new URL(path,YUMMY_API);
+ let upstream;
+ try{
+  upstream=await fetch(target,{method:"GET",headers:{"Accept":"application/json","X-Application":token,"Lang":"ru"},redirect:"error",signal:AbortSignal.timeout(9000)});
+ }catch{return jsonError(502,"yummy_unavailable");}
+ if(!upstream.ok){
+  const status=upstream.status;await upstream.body?.cancel();
+  return jsonError(status===401||status===403?502:status===429?429:502,status===401||status===403?"yummy_auth_failed":"yummy_upstream_error");
+ }
+ let payload;
+ try{payload=await upstream.json();}catch{return jsonError(502,"yummy_invalid_response");}
+ if(payload?.error)return jsonError(502,"yummy_upstream_error");
+ return new Response(JSON.stringify(payload),{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+}
+async function yummySearch(request,env){
+ const q=(new URL(request.url).searchParams.get("q")||"").trim();
+ if(q.length<2||q.length>120)return jsonError(400,"invalid_query");
+ return yummyApi(request,env,"/anime?q="+encodeURIComponent(q)+"&offset=0&limit=20");
+}
+async function yummyVideos(request,env,id){
+ if(!/^[1-9]\d{0,9}$/.test(id))return jsonError(400,"invalid_anime_id");
+ return yummyApi(request,env,"/anime/"+id+"/videos");
 }
 
 async function homeApi(request,ctx){
@@ -297,6 +326,12 @@ export default{async fetch(request,env,ctx){
   return new Response(null,{status:204,headers:{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"GET, HEAD, POST, OPTIONS","Access-Control-Allow-Headers":"Accept, Authorization, Content-Type","Access-Control-Max-Age":"86400","Cache-Control":"no-store","Vary":"Origin, Access-Control-Request-Method, Access-Control-Request-Headers"}});
  }
  if(!ALLOWED_METHODS.has(method))return withCors(jsonError(405,"method_not_allowed"),request);
+ if(incoming.pathname==="/api/yummy/search"){const r=await yummySearch(request,env);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
+ if(incoming.pathname.startsWith("/api/yummy/anime/")){
+  const yummyVideosMatch=/^\/api\/yummy\/anime\/([1-9]\d{0,9})\/videos$/.exec(incoming.pathname);
+  const r=yummyVideosMatch?await yummyVideos(request,env,yummyVideosMatch[1]):jsonError(400,"invalid_anime_id");
+  return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);
+ }
  if(incoming.pathname==="/api/home"){const r=await homeApi(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}
  if(incoming.pathname==="/api/calendar"){const r=await calendarApi(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}
  if(incoming.pathname==="/api/kinopoisk/search"){const r=await kinopoiskSearch(request,env,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
