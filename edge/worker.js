@@ -111,7 +111,7 @@ async function providerJson(url,init={},timeoutMs=10000){
    const status=response.status;await response.body?.cancel();
    if(status===404)throw Object.assign(new Error("not_found"),{status});
    lastError=Object.assign(new Error("upstream_http_"+status),{status});
-   if(!TRANSIENT.has(status))break;
+   if(!TRANSIENT.has(status)&&status!==403)break;
   }catch(error){lastError=error;if(error?.status===404)break;}
  }
  throw lastError||new Error("upstream_unavailable");
