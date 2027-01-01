@@ -225,7 +225,7 @@ async function dreamerscastSearch(request){
    sample:releases.slice(0,5).map(r=>({russian:r.russian,original:r.original,season:r.season,url:r.url}))
   });
   return Response.json({releases},{headers:{"cache-control":"public, max-age=60","x-content-type-options":"nosniff"}});
- }catch(error){console.warn("DreamersCast search failed",error?.name||"Error");return jsonError(502,"dreamerscast_unavailable");}
+ }catch(error){console.warn("DreamersCast search failed",{name:error?.name||"Error",message:String(error?.message||error).slice(0,500)});return jsonError(502,"dreamerscast_unavailable");}
 }
 async function dreamerscastEpisodes(request,releasePath){
  if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
