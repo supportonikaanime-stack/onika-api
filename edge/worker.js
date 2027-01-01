@@ -167,7 +167,16 @@ async function dreamerscastSearch(request){
  const target=new URL("/",DREAMERSCAST_ORIGIN);
  // DreamersCast's public search endpoint accepts the AJAX POST directly.
  // No preliminary GET/session bootstrap is required.
- const body=new URLSearchParams({search:query,status:"",pageSize:"16",pageNumber:"1"});
+ const body=new URLSearchParams({
+  search:query,
+  seasons:"",
+  type:"",
+  dateissue:"",
+  agelimits:"",
+  genres:"",
+  team:"",
+  status:""
+ });
  try{
   const response=await fetch(target,{method:"POST",headers:{
    Accept:"application/json, text/javascript, */*; q=0.01",
