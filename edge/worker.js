@@ -90,6 +90,35 @@ async function yummyApi(request,env,path){
  if(payload?.error)return jsonError(502,"yummy_upstream_error");
  return new Response(JSON.stringify(payload),{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
 }
+const KODIK_API="https://kodikapi.com";
+async function kodikSearch(request,env){
+ if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
+ const incoming=new URL(request.url);
+ const title=(incoming.searchParams.get("query")||"").trim();
+ const shikimoriId=(incoming.searchParams.get("shikimori_id")||"").trim();
+ if((!title||title.length<2||title.length>160)&&!(/^[1-9]\\d{0,14}$/.test(shikimoriId)))return jsonError(400,"invalid_query");
+ const token=typeof env.KODIK_API_TOKEN==="string"?env.KODIK_API_TOKEN.trim():"";
+ if(!token)return jsonError(503,"kodik_not_configured");
+ const target=new URL("/search",KODIK_API);
+ target.searchParams.set("token",token);
+ target.searchParams.set("limit","50");
+ target.searchParams.set("types","anime,anime-serial");
+ if(shikimoriId)target.searchParams.set("shikimori_id",shikimoriId);
+ else target.searchParams.set("title",title);
+ try{
+  const response=await fetch(target,{headers:{Accept:"application/json","User-Agent":"OnikaAnime/2.0"},redirect:"error",signal:AbortSignal.timeout(10000)});
+  if(!response.ok){const status=response.status;await response.body?.cancel();console.warn("Kodik upstream HTTP",status);return jsonError(status===429?429:502,"kodik_upstream_error");}
+  const raw=await response.text();if(raw.length>4_000_000)return jsonError(502,"kodik_response_too_large");
+  let payload;try{payload=JSON.parse(raw);}catch{return jsonError(502,"kodik_invalid_response");}
+  const results=(Array.isArray(payload?.results)?payload.results:[]).slice(0,50).map(item=>({
+   id:String(item?.id||""),type:String(item?.type||""),title:String(item?.title||""),title_orig:String(item?.title_orig||""),
+   other_title:String(item?.other_title||""),shikimori_id:String(item?.shikimori_id||""),
+   translation:{id:item?.translation?.id??null,title:String(item?.translation?.title||""),type:String(item?.translation?.type||"")},
+   year:Number(item?.year)||null,quality:String(item?.quality||""),link:String(item?.link||"")
+  })).filter(item=>item.id&&item.link&&/^https?:\\/\\//i.test(item.link));
+  return Response.json({total:Number(payload?.total)||results.length,results},{headers:{"cache-control":"no-store","x-content-type-options":"nosniff"}});
+ }catch(error){console.warn("Kodik search failed",error?.name||"Error");return jsonError(502,"kodik_unavailable");}
+}
 async function yummySearch(request,env){
  const q=(new URL(request.url).searchParams.get("q")||"").trim();
  if(q.length<2||q.length>120)return jsonError(400,"invalid_query");
@@ -557,6 +586,7 @@ export default{async fetch(request,env,ctx){
   const releasePath=incoming.searchParams.get("path")||"";
   const r=await dreamerscastEpisodes(request,releasePath);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);
  }
+ if(incoming.pathname==="/api/kodik/search"){const r=await kodikSearch(request,env);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
  if(incoming.pathname==="/api/yummy/search"){const r=await yummySearch(request,env);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
  if(incoming.pathname.startsWith("/api/yummy/anime/")){
   const yummyVideosMatch=/^\/api\/yummy\/anime\/([1-9]\d{0,9})\/videos$/.exec(incoming.pathname);
