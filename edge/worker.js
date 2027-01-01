@@ -165,27 +165,16 @@ async function dreamerscastSearch(request){
  const query=(new URL(request.url).searchParams.get("query")||"").trim();
  if(query.length<2||query.length>160)return jsonError(400,"invalid_query");
  const target=new URL("/",DREAMERSCAST_ORIGIN);
- const body=new URLSearchParams({search:query,seasons:"",type:"",dateissue:"",agelimits:"",genres:"",team:"",status:"",pageSize:"16",pageNumber:"1"});
+ // DreamersCast's public search endpoint accepts the AJAX POST directly.
+ // No preliminary GET/session bootstrap is required.
+ const body=new URLSearchParams({search:query,status:"",pageSize:"16",pageNumber:"1"});
  try{
-  // DreamersCast's own browser loads the homepage before posting its search form.
-  // Bootstrap the same session and forward only cookie name/value pairs.
-  const landing=await fetch(target,{method:"GET",headers:{
-   Accept:"text/html,application/xhtml+xml",
-   "Accept-Language":"ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
-   "User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-  },redirect:"follow",signal:AbortSignal.timeout(8000)});
-  if(!landing.ok){await landing.body?.cancel();throw new Error("DreamersCast landing HTTP "+landing.status);}
-  const cookieLines=typeof landing.headers.getSetCookie==="function"?landing.headers.getSetCookie():[landing.headers.get("set-cookie")||""];
-  const cookie=cookieLines.map(value=>value.split(";")[0].trim()).filter(Boolean).join("; ");
-  await landing.body?.cancel();
   const response=await fetch(target,{method:"POST",headers:{
    Accept:"application/json, text/javascript, */*; q=0.01",
    "Content-Type":"application/x-www-form-urlencoded; charset=UTF-8",
-   "Accept-Language":"ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
    "X-Requested-With":"XMLHttpRequest",
    Referer:DREAMERSCAST_ORIGIN+"/",
    Origin:DREAMERSCAST_ORIGIN,
-   ...(cookie?{Cookie:cookie}:{}),
    "User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
   },body,redirect:"follow",signal:AbortSignal.timeout(12000)});
   if(!response.ok){const status=response.status;const contentType=response.headers.get("content-type")||"";await response.body?.cancel();console.warn("DreamersCast search upstream HTTP",status,contentType);return jsonError(502,"dreamerscast_search_upstream_error");}
