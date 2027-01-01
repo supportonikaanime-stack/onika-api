@@ -114,7 +114,7 @@ async function kodikSearch(request,env){
    id:String(item?.id||""),type:String(item?.type||""),title:String(item?.title||""),title_orig:String(item?.title_orig||""),
    other_title:String(item?.other_title||""),shikimori_id:String(item?.shikimori_id||""),
    translation:{id:item?.translation?.id??null,title:String(item?.translation?.title||""),type:String(item?.translation?.type||"")},
-   year:Number(item?.year)||null,quality:String(item?.quality||""),link:String(item?.link||"")
+   year:Number(item?.year)||null,quality:String(item?.quality||""),link:(String(item?.link||"").startsWith("//")?"https:"+String(item.link):String(item?.link||""))
   })).filter(item=>item.id&&item.link&&/^https?:\\/\\//i.test(item.link));
   return Response.json({total:Number(payload?.total)||results.length,results},{headers:{"cache-control":"no-store","x-content-type-options":"nosniff"}});
  }catch(error){console.warn("Kodik search failed",error?.name||"Error");return jsonError(502,"kodik_unavailable");}
