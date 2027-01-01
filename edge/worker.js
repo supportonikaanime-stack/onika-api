@@ -162,7 +162,7 @@ async function aniLibertyRelease(request,key){
 
 const CVH_API_BASE="https://plapi.cdnvideohub.com/api/v1/player/sv";
 function safeStreamUrl(value, allowedHosts){
- try{const u=new URL(value);return u.protocol==="https:"&&allowedHosts.some(host=>u.hostname===host||u.hostname.endsWith("."+host))?u.href:null;}catch{return null;}
+ try{const u=new URL(value);return u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&(!allowedHosts||allowedHosts.some(host=>u.hostname===host||u.hostname.endsWith("."+host)))?u.href:null;}catch{return null;}
 }
 async function cvhTestApi(request, kind, id){
  if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
@@ -184,10 +184,10 @@ async function cvhTestApi(request, kind, id){
     voiceType:String(x?.voiceType||""),season:Number(x?.season)||1,episode:Number(x?.episode)||1
    })).filter(x=>/^\\d+$/.test(x.vkId)&&x.voiceStudio)}),{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
   }
-  const sources=payload?.sources||{},allowed=["okcdn.ru","odnoklassniki.ru","ok.ru"];
+  const sources=payload?.sources||{};
   const clean={};
-  for(const [key,value] of Object.entries(sources))if(typeof value==="string"){const url=safeStreamUrl(value,allowed);if(url)clean[key]=url;}
-  return new Response(JSON.stringify({sources:clean,thumbUrl:safeStreamUrl(payload?.thumbUrl,allowed),duration:Number(payload?.duration)||null}),{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+  for(const [key,value] of Object.entries(sources))if(typeof value==="string"){const url=safeStreamUrl(value);if(url)clean[key]=url;}
+  return new Response(JSON.stringify({sources:clean,thumbUrl:safeStreamUrl(payload?.thumbUrl),duration:Number(payload?.duration)||null}),{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
  }catch(error){console.warn("CVH test upstream failed",error?.name||"Error");return jsonError(502,"cvh_unavailable");}
 }
 function decodeHtmlAttribute(value){
@@ -206,11 +206,10 @@ async function aniboomTestExtract(request){
   if(!match)return jsonError(422,/не доступно|video-error/i.test(html)?"aniboom_video_unavailable":"aniboom_player_markup_changed");
   let data;try{data=JSON.parse(decodeHtmlAttribute(match[1]));}catch{return jsonError(502,"aniboom_invalid_player_data");}
   const pick=value=>{if(typeof value==="string"){try{value=JSON.parse(value);}catch{return value.startsWith("https://")?value:null;}}return value&&typeof value==="object"?value.src:null;};
-  const allowed=["aniboom.one","aniboom.tv"];
-  const hls=safeStreamUrl(pick(data.hls),allowed),dash=safeStreamUrl(pick(data.dash),allowed);
-  const fallbackHls=safeStreamUrl(pick(data.fallbackHls),allowed),fallbackDash=safeStreamUrl(pick(data.fallbackDash),allowed);
+  const hls=safeStreamUrl(pick(data.hls)),dash=safeStreamUrl(pick(data.dash));
+  const fallbackHls=safeStreamUrl(pick(data.fallbackHls)),fallbackDash=safeStreamUrl(pick(data.fallbackDash));
   if(!hls&&!dash&&!fallbackHls&&!fallbackDash)return jsonError(422,"aniboom_no_direct_stream");
-  return new Response(JSON.stringify({streams:{hls,dash,fallbackHls,fallbackDash},headers:{Referer:"https://aniboom.one/",Origin:"https://aniboom.one"},poster:safeStreamUrl(data.poster,allowed),duration:Number(data.duration)||null,quality:Number(data.qualityVideo)||null}),{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+  return new Response(JSON.stringify({streams:{hls,dash,fallbackHls,fallbackDash},headers:{Referer:"https://aniboom.one/",Origin:"https://aniboom.one"},poster:safeStreamUrl(data.poster),duration:Number(data.duration)||null,quality:Number(data.qualityVideo)||null}),{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
  }catch(error){console.warn("Aniboom test extraction failed",error?.name||"Error");return jsonError(502,"aniboom_unavailable");}
 }
 
