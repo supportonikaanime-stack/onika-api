@@ -159,6 +159,61 @@ async function aniLibertyRelease(request,key){
 }
 
 
+
+const CVH_API_BASE="https://plapi.cdnvideohub.com/api/v1/player/sv";
+function safeStreamUrl(value, allowedHosts){
+ try{const u=new URL(value);return u.protocol==="https:"&&allowedHosts.some(host=>u.hostname===host||u.hostname.endsWith("."+host))?u.href:null;}catch{return null;}
+}
+async function cvhTestApi(request, kind, id){
+ if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
+ if(!/^[1-9]\\d{0,11}$/.test(id))return jsonError(400,"invalid_cvh_id");
+ const incoming=new URL(request.url);
+ const target=kind==="playlist"?new URL(CVH_API_BASE+"/playlist"):new URL(CVH_API_BASE+"/video/"+id);
+ if(kind==="playlist"){
+  target.searchParams.set("pub","747");target.searchParams.set("aggr","mali");target.searchParams.set("id",id);
+ }
+ try{
+  const response=await fetch(target,{headers:{Accept:"application/json",Referer:"https://animego.org/"},redirect:"error",signal:AbortSignal.timeout(10000)});
+  if(!response.ok){const status=response.status;await response.body?.cancel();return jsonError(status===404?404:502,"cvh_upstream_error");}
+  const raw=await response.text();if(raw.length>2_000_000)return jsonError(502,"cvh_response_too_large");
+  let payload;try{payload=JSON.parse(raw);}catch{return jsonError(502,"cvh_invalid_response");}
+  if(kind==="playlist"){
+   const items=Array.isArray(payload?.items)?payload.items:[];
+   return new Response(JSON.stringify({items:items.map(x=>({
+    cvhId:String(x?.cvhId||id),vkId:String(x?.vkId||""),voiceStudio:String(x?.voiceStudio||""),
+    voiceType:String(x?.voiceType||""),season:Number(x?.season)||1,episode:Number(x?.episode)||1
+   })).filter(x=>/^\\d+$/.test(x.vkId)&&x.voiceStudio)}),{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+  }
+  const sources=payload?.sources||{},allowed=["okcdn.ru","odnoklassniki.ru","ok.ru"];
+  const clean={};
+  for(const [key,value] of Object.entries(sources))if(typeof value==="string"){const url=safeStreamUrl(value,allowed);if(url)clean[key]=url;}
+  return new Response(JSON.stringify({sources:clean,thumbUrl:safeStreamUrl(payload?.thumbUrl,allowed),duration:Number(payload?.duration)||null}),{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+ }catch(error){console.warn("CVH test upstream failed",error?.name||"Error");return jsonError(502,"cvh_unavailable");}
+}
+function decodeHtmlAttribute(value){
+ return value.replace(/&quot;/g,'"').replace(/&#0?39;|&apos;/g,"'").replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">");
+}
+async function aniboomTestExtract(request){
+ if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
+ const incoming=new URL(request.url),embed=(incoming.searchParams.get("url")||"").trim();
+ let target;try{target=new URL(embed);}catch{return jsonError(400,"invalid_embed_url");}
+ if(target.protocol!=="https:"||!["aniboom.one","aniboom.tv"].includes(target.hostname)||!/^\\/embed\\/[A-Za-z0-9_-]{4,80}\\/?$/.test(target.pathname))return jsonError(400,"invalid_embed_url");
+ try{
+  const response=await fetch(target,{headers:{Accept:"text/html","Referer":"https://animego.org/"},redirect:"follow",signal:AbortSignal.timeout(10000)});
+  if(!response.ok){const status=response.status;await response.body?.cancel();return jsonError(status===404?404:502,"aniboom_upstream_error");}
+  const html=await response.text();if(html.length>2_000_000)return jsonError(502,"aniboom_response_too_large");
+  const match=html.match(/<video\\b[^>]*\\bdata-parameters="([^"]+)"/i);
+  if(!match)return jsonError(422,/не доступно|video-error/i.test(html)?"aniboom_video_unavailable":"aniboom_player_markup_changed");
+  let data;try{data=JSON.parse(decodeHtmlAttribute(match[1]));}catch{return jsonError(502,"aniboom_invalid_player_data");}
+  const pick=value=>{if(typeof value==="string"){try{value=JSON.parse(value);}catch{return value.startsWith("https://")?value:null;}}return value&&typeof value==="object"?value.src:null;};
+  const allowed=["aniboom.one","aniboom.tv"];
+  const hls=safeStreamUrl(pick(data.hls),allowed),dash=safeStreamUrl(pick(data.dash),allowed);
+  const fallbackHls=safeStreamUrl(pick(data.fallbackHls),allowed),fallbackDash=safeStreamUrl(pick(data.fallbackDash),allowed);
+  if(!hls&&!dash&&!fallbackHls&&!fallbackDash)return jsonError(422,"aniboom_no_direct_stream");
+  return new Response(JSON.stringify({streams:{hls,dash,fallbackHls,fallbackDash},headers:{Referer:"https://aniboom.one/",Origin:"https://aniboom.one"},poster:safeStreamUrl(data.poster,allowed),duration:Number(data.duration)||null,quality:Number(data.qualityVideo)||null}),{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+ }catch(error){console.warn("Aniboom test extraction failed",error?.name||"Error");return jsonError(502,"aniboom_unavailable");}
+}
+
 const DREAMERSCAST_ORIGIN="https://dreamerscast.com";
 async function dreamerscastSearch(request){
  if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
@@ -484,6 +539,9 @@ export default{async fetch(request,env,ctx){
  }
  if(!ALLOWED_METHODS.has(method))return withCors(jsonError(405,"method_not_allowed"),request);
 
+ if(incoming.pathname==="/api/test/cvh/playlist"){const id=incoming.searchParams.get("id")||"";const r=await cvhTestApi(request,"playlist",id);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
+ if(incoming.pathname.startsWith("/api/test/cvh/video/")){const id=incoming.pathname.slice("/api/test/cvh/video/".length);const r=await cvhTestApi(request,"video",id);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
+ if(incoming.pathname==="/api/test/aniboom/extract"){const r=await aniboomTestExtract(request);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
  if(incoming.pathname==="/api/aniliberty/search"){const r=await aniLibertySearch(request);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
  if(incoming.pathname.startsWith("/api/aniliberty/release/")){
   const key=incoming.pathname.slice("/api/aniliberty/release/".length);
