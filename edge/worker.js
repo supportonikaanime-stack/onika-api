@@ -166,7 +166,7 @@ function safeStreamUrl(value, allowedHosts){
 }
 async function cvhTestApi(request, kind, id){
  if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
- if(!/^[1-9]\\d{0,11}$/.test(id))return jsonError(400,"invalid_cvh_id");
+ if(!/^[1-9]\d{0,11}$/.test(id))return jsonError(400,"invalid_cvh_id");
  const incoming=new URL(request.url);
  const target=kind==="playlist"?new URL(CVH_API_BASE+"/playlist"):new URL(CVH_API_BASE+"/video/"+id);
  if(kind==="playlist"){
@@ -182,7 +182,7 @@ async function cvhTestApi(request, kind, id){
    return new Response(JSON.stringify({items:items.map(x=>({
     cvhId:String(x?.cvhId||id),vkId:String(x?.vkId||""),voiceStudio:String(x?.voiceStudio||""),
     voiceType:String(x?.voiceType||""),season:Number(x?.season)||1,episode:Number(x?.episode)||1
-   })).filter(x=>/^\\d+$/.test(x.vkId)&&x.voiceStudio)}),{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+   })).filter(x=>/^\d+$/.test(x.vkId)&&x.voiceStudio)}),{headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
   }
   const sources=payload?.sources||{};
   const clean={};
@@ -197,12 +197,12 @@ async function aniboomTestExtract(request){
  if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
  const incoming=new URL(request.url),embed=(incoming.searchParams.get("url")||"").trim();
  let target;try{target=new URL(embed);}catch{return jsonError(400,"invalid_embed_url");}
- if(target.protocol!=="https:"||!["aniboom.one","aniboom.tv"].includes(target.hostname)||!/^\\/embed\\/[A-Za-z0-9_-]{4,80}\\/?$/.test(target.pathname))return jsonError(400,"invalid_embed_url");
+ if(target.protocol!=="https:"||!["aniboom.one","aniboom.tv"].includes(target.hostname)||!/^\/embed\/[A-Za-z0-9_-]{4,80}\/?$/.test(target.pathname))return jsonError(400,"invalid_embed_url");
  try{
   const response=await fetch(target,{headers:{Accept:"text/html","Referer":"https://animego.org/"},redirect:"follow",signal:AbortSignal.timeout(10000)});
   if(!response.ok){const status=response.status;await response.body?.cancel();return jsonError(status===404?404:502,"aniboom_upstream_error");}
   const html=await response.text();if(html.length>2_000_000)return jsonError(502,"aniboom_response_too_large");
-  const match=html.match(/<video\\b[^>]*\\bdata-parameters="([^"]+)"/i);
+  const match=html.match(/<video\b[^>]*\bdata-parameters="([^"]+)"/i);
   if(!match)return jsonError(422,/не доступно|video-error/i.test(html)?"aniboom_video_unavailable":"aniboom_player_markup_changed");
   let data;try{data=JSON.parse(decodeHtmlAttribute(match[1]));}catch{return jsonError(502,"aniboom_invalid_player_data");}
   const pick=value=>{if(typeof value==="string"){try{value=JSON.parse(value);}catch{return value.startsWith("https://")?value:null;}}return value&&typeof value==="object"?value.src:null;};
