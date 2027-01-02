@@ -1,6 +1,6 @@
 const ALLOWED_METHODS=new Set(["GET","HEAD","POST","OPTIONS"]);
-const ALLOWED_ORIGINS=new Set(["https://supportonikaanime-stack.github.io","https://onika-app.support-onikaanime.workers.dev","https://onika-progress-debug.pages.dev","https://722545fd.onika-progress-debug.pages.dev","https://feature-yummyanime-provider.onika-progress-debug.pages.dev","https://5b2ec022.onika-progress-debug.pages.dev","https://provider.onika-progress-debug.pages.dev"]);
-const UPSTREAM_ORIGIN_MAP=new Map([["https://onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://722545fd.onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://5b2ec022.onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://provider.onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://onika-app.support-onikaanime.workers.dev","https://supportonikaanime-stack.github.io"]]);
+const ALLOWED_ORIGINS=new Set(["https://supportonikaanime-stack.github.io","https://onika-anime-public.pages.dev","https://onika-app.support-onikaanime.workers.dev","https://onika-progress-debug.pages.dev","https://722545fd.onika-progress-debug.pages.dev","https://feature-yummyanime-provider.onika-progress-debug.pages.dev","https://5b2ec022.onika-progress-debug.pages.dev","https://provider.onika-progress-debug.pages.dev"]);
+const UPSTREAM_ORIGIN_MAP=new Map([["https://onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://722545fd.onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://5b2ec022.onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://provider.onika-progress-debug.pages.dev","https://supportonikaanime-stack.github.io"],["https://onika-anime-public.pages.dev","https://supportonikaanime-stack.github.io"],["https://onika-app.support-onikaanime.workers.dev","https://supportonikaanime-stack.github.io"]]);
 const ALLOWED_HEADERS=new Set(["accept","authorization","content-type"]);
 const HOP_BY_HOP_HEADERS=["connection","keep-alive","proxy-authenticate","proxy-authorization","te","trailer","transfer-encoding","upgrade"];
 const SHIKIMORI_API="https://shikimori.io/api";
@@ -253,6 +253,25 @@ async function dreamerscastEpisodes(request,releasePath){
  }catch(error){console.warn("DreamersCast release failed",error?.name||"Error");return jsonError(502,"dreamerscast_unavailable");}
 }
 
+const IMAGE_HOSTS=["shikimori.io","shikimori.me","kitsu.io","anilist.co"];
+function oaAllowedImageHost(host){return IMAGE_HOSTS.some(root=>host===root||host.endsWith("."+root));}
+async function imageProxy(request,ctx){
+ if(request.method!=="GET"&&request.method!=="HEAD")return jsonError(405,"method_not_allowed");
+ const incoming=new URL(request.url),raw=incoming.searchParams.get("url")||"";
+ if(raw.length>4096)return jsonError(400,"invalid_image_url");
+ let target;try{target=new URL(raw);}catch{return jsonError(400,"invalid_image_url");}
+ if(target.protocol!=="https:"||target.username||target.password||target.port||!oaAllowedImageHost(target.hostname.toLowerCase()))return jsonError(403,"image_host_not_allowed");
+ const key=new Request(new URL("/__onika_image_cache?url="+encodeURIComponent(target.href),request.url),{method:"GET"});
+ try{const cached=await caches.default.match(key);if(cached){const headers=new Headers(cached.headers);headers.set("X-Onika-Image-Cache","HIT");return request.method==="HEAD"?new Response(null,{status:cached.status,headers}):new Response(cached.body,{status:cached.status,headers});}}catch{}
+ let upstream;try{upstream=await fetch(target,{headers:{Accept:"image/avif,image/webp,image/*,*/*;q=0.8","User-Agent":"Mozilla/5.0 OnikaAnime/1.0"},redirect:"error",signal:AbortSignal.timeout(10000)});}catch{return jsonError(502,"image_upstream_unavailable");}
+ if(!upstream.ok){const status=upstream.status;await upstream.body?.cancel();return jsonError(status===404?404:502,"image_upstream_error");}
+ const type=(upstream.headers.get("content-type")||"").split(";")[0].trim().toLowerCase();
+ if(!type.startsWith("image/")){await upstream.body?.cancel();return jsonError(502,"invalid_image_content_type");}
+ const headers=new Headers(upstream.headers);headers.set("Cache-Control","public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400");headers.set("X-Content-Type-Options","nosniff");headers.set("X-Onika-Image-Cache","MISS");headers.delete("set-cookie");
+ const response=new Response(upstream.body,{status:200,headers});
+ try{ctx.waitUntil(caches.default.put(key,response.clone()));}catch{}
+ return request.method==="HEAD"?new Response(null,{status:200,headers}):response;
+}
 async function homeApi(request,ctx){
  if(request.method!=="GET"&&request.method!=="HEAD")return homeJson({error:"method_not_allowed"},405,request,{allow:"GET, HEAD, OPTIONS"});
  const targets={
@@ -484,6 +503,7 @@ export default{async fetch(request,env,ctx){
  }
  if(!ALLOWED_METHODS.has(method))return withCors(jsonError(405,"method_not_allowed"),request);
 
+ if(incoming.pathname==="/api/image"){const r=await imageProxy(request,ctx);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):r;}
  if(incoming.pathname==="/api/aniliberty/search"){const r=await aniLibertySearch(request);return method==="HEAD"?new Response(null,{status:r.status,headers:r.headers}):withCors(r,request);}
  if(incoming.pathname.startsWith("/api/aniliberty/release/")){
   const key=incoming.pathname.slice("/api/aniliberty/release/".length);
